@@ -3192,7 +3192,7 @@ async def mint_rwa_token(request: Request, data: MintRWARequest):
                 "prompt": data.prompt,
                 "model": data.model,
                 "telegram_id": data.telegramUserId,
-                "metadata": str(data.metadata) if data.metadata else "{}",
+                "metadata": json.dumps(data.metadata) if data.metadata else "{}",
                 "total_shares": data.totalShares,
                 "is_public": data.isPublic
             })
