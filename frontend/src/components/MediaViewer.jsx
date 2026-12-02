@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
-import { X, Download, ExternalLink, Music, Box, Loader2, Calendar, User } from 'lucide-react'
+import { X, Download, ExternalLink, Music, Box, Loader2, Calendar, User, Play } from 'lucide-react'
 
 // Loads the Google <model-viewer> web component once, for 3D assets.
 let modelViewerPromise = null
@@ -119,6 +119,17 @@ const MediaViewer = ({ item, onClose }) => {
               </div>
             )}
 
+            {assetType === 'video' && (
+              <div className="w-full h-[60vh] bg-black flex items-center justify-center">
+                <video
+                  src={assetUrl}
+                  controls
+                  autoPlay
+                  className="w-full h-full object-contain"
+                />
+              </div>
+            )}
+
             {assetType === '3d' && (
               <div className="w-full h-[60vh] bg-gradient-to-br from-blue-900/30 to-cyan-900/20 flex items-center justify-center">
                 {!modelReady ? (
@@ -145,7 +156,7 @@ const MediaViewer = ({ item, onClose }) => {
           <div className="p-4 border-t border-gray-800">
             <div className="flex items-center gap-3 mb-2 text-sm text-gray-400">
               <span className="px-2 py-0.5 rounded-full bg-gray-800 capitalize flex items-center gap-1">
-                {assetType === 'music' ? <Music className="w-3 h-3" /> : assetType === '3d' ? <Box className="w-3 h-3" /> : null}
+                {assetType === 'music' ? <Music className="w-3 h-3" /> : assetType === 'video' ? <Play className="w-3 h-3" /> : assetType === '3d' ? <Box className="w-3 h-3" /> : null}
                 {assetType}
               </span>
               {walletAddress && (
