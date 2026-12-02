@@ -313,6 +313,21 @@ Any attempt to reuse the same deploy hash returns:
 { "detail": "Deploy hash already used" }
 ```
 
+## Refund on failed generation
+
+If the generation you paid for fails (provider error, timeout, background job
+error), the payment is marked `failed` in `agent_payments` and the deploy hash
+is **no longer considered used**. You may retry the exact same request with the
+**same deploy hash** without paying again. The hash becomes single-use again
+once a retry succeeds (status returns to `settled`).
+
+This applies to:
+- synchronous endpoints (`/api/v1/agent/generate/image`, `/api/v1/agent/tts`)
+  → HTTP 500 on failure, retry with the same `PAYMENT-SIGNATURE`
+- long-running endpoints (`music`, `3d`, `video`) → poll `pollUrl`; if
+  `status == "failed"`, retry the original request with the same
+  `PAYMENT-SIGNATURE`.
+
 ---
 
 ## Network

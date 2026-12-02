@@ -1017,10 +1017,18 @@ async def _generate_and_send(update: Update, context) -> int:
             )
         except Exception as e2:
             logger.error("Music timeout + retry failed: %s", e2)
+            # Refund tokens — generation definitively failed
+            try:
+                add_tokens(uid, tokens_needed)
+                refund_note = f"\n💰 Your {tokens_needed} tokens have been refunded."
+            except Exception as refund_err:
+                logger.error("Music refund failed: %s", refund_err)
+                refund_note = "\n⚠️ Refund failed — contact admin with the Task ID."
             await msg.edit_text(
                 f"❌ Generation failed after 50 min\n"
                 f"🔑 Task ID: `{e.task_id}`\n"
-                f"_Contact admin with this code to recover your music_",
+                f"_Contact admin with this code to recover your music_"
+                f"{refund_note}",
                 parse_mode=ParseMode.MARKDOWN,
             )
             context.user_data.clear()
@@ -1028,7 +1036,14 @@ async def _generate_and_send(update: Update, context) -> int:
     except Exception as e:
         progress_task.cancel()
         logger.error("Music error: %s", e)
-        await msg.edit_text(f"❌ Error: `{str(e)[:200]}`", parse_mode=ParseMode.MARKDOWN)
+        # Refund tokens on hard failure
+        try:
+            add_tokens(uid, tokens_needed)
+            refund_note = f"\n💰 Your {tokens_needed} tokens have been refunded."
+        except Exception as refund_err:
+            logger.error("Music refund failed: %s", refund_err)
+            refund_note = "\n⚠️ Refund failed — contact admin."
+        await msg.edit_text(f"❌ Error: `{str(e)[:200]}`{refund_note}", parse_mode=ParseMode.MARKDOWN)
         context.user_data.clear()
         return ConversationHandler.END
 
@@ -1371,10 +1386,17 @@ async def cmd_image(update: Update, context) -> None:
         logger.info("Image %s: %s", update.effective_user.id, url)
     except Exception as e:
         logger.error("Image generation error: %s", e)
+        # Refund the token on failure (add_tokens routes to PG or SQLite)
         try:
-            await msg.edit_text(f"❌ Error: `{str(e)[:200]}`", parse_mode=ParseMode.MARKDOWN)
+            add_tokens(uid, 1)
+            refund_note = "\n💰 Your 1 token has been refunded."
+        except Exception as refund_err:
+            logger.error("Image refund failed: %s", refund_err)
+            refund_note = "\n⚠️ Refund failed — contact admin."
+        try:
+            await msg.edit_text(f"❌ Error: `{str(e)[:200]}`{refund_note}", parse_mode=ParseMode.MARKDOWN)
         except Exception:
-            await update.message.reply_text(f"❌ Error: `{str(e)[:200]}`", parse_mode=ParseMode.MARKDOWN)
+            await update.message.reply_text(f"❌ Error: `{str(e)[:200]}`{refund_note}", parse_mode=ParseMode.MARKDOWN)
 
 
 # ─── /trappist3d ─────────────────────────────────────────────────────────────────
@@ -1512,21 +1534,32 @@ async def on_3d_quality(update: Update, context) -> int:
             )
         except Exception as retry_err:
             logger.error("3D retry failed: %s", retry_err)
+            # Refund tokens on definitive timeout (add_tokens routes to PG or SQLite)
+            try:
+                add_tokens(uid, cost)
+                refund_note = f"\n💰 Your {cost} tokens have been refunded."
+            except Exception as refund_err:
+                logger.error("3D refund failed: %s", refund_err)
+                refund_note = "\n⚠️ Refund failed — contact admin with the Task ID."
             await q.message.edit_text(
                 f"❌ *3D generation timed out*\n\n"
                 f"⚠️ The model may still be generating on WaveSpeed.\n"
                 f"🆔 Task ID: `{e.task_id}`\n\n"
-                f"💰 Your {cost} tokens have been refunded.",
+                f"💰 Your {cost} tokens have been refunded.{refund_note}",
                 parse_mode=ParseMode.MARKDOWN,
             )
-            # Refund tokens on timeout
-            _db.execute("UPDATE users SET tokens = tokens + ? WHERE user_id = ?", (cost, uid))
-            _db.commit()
             context.user_data.clear()
             return ConversationHandler.END
     except Exception as e:
         logger.error("3D generation error: %s", e)
-        await q.message.edit_text(f"❌ Error: `{str(e)[:200]}`", parse_mode=ParseMode.MARKDOWN)
+        # Refund tokens on hard failure
+        try:
+            add_tokens(uid, cost)
+            refund_note = f"\n💰 Your {cost} tokens have been refunded."
+        except Exception as refund_err:
+            logger.error("3D refund failed: %s", refund_err)
+            refund_note = "\n⚠️ Refund failed — contact admin."
+        await q.message.edit_text(f"❌ Error: `{str(e)[:200]}`{refund_note}", parse_mode=ParseMode.MARKDOWN)
         context.user_data.clear()
         return ConversationHandler.END
     
@@ -3240,18 +3273,20 @@ async def on_vid_audio(update: Update, context) -> int:
             )
         await q.message.reply_video(url, caption="✅ Here is your video!", supports_streaming=True)
     except wavespeed.TaskTimeout:
+        # Refund tokens (add_tokens routes to PG or SQLite automatically)
         try:
-            add_tokens_pg(uid, cost) if USE_POSTGRES else None
-        except Exception:
-            pass
+            add_tokens(uid, cost)
+        except Exception as refund_err:
+            logger.error("Video refund failed: %s", refund_err)
         await q.message.reply_text(
             "⏳ The video is taking longer than expected. Your tokens were refunded — try again."
         )
     except Exception as e:
+        # Refund tokens on failure
         try:
-            add_tokens_pg(uid, cost) if USE_POSTGRES else None
-        except Exception:
-            pass
+            add_tokens(uid, cost)
+        except Exception as refund_err:
+            logger.error("Video refund failed: %s", refund_err)
         await q.message.reply_text(f"❌ Video generation failed: `{str(e)[:200]}`\n(tokens refunded)",
                                    parse_mode=ParseMode.MARKDOWN)
     finally:

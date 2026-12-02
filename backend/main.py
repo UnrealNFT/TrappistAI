@@ -1772,6 +1772,7 @@ from agent_payments import (
     get_resource_price,
     get_video_price_usd,
     get_3d_price_usd,
+    mark_agent_payment_failed,
 )
 from payment_gate import create_payment_challenge, verify_payment_proof
 
@@ -1860,6 +1861,9 @@ async def agent_generate_image(
             )
         except Exception as gen_error:
             print(f"❌ Agent image generation failed: {gen_error}")
+            # Payment taken but nothing delivered → mark refundable so the
+            # agent can retry with the SAME deploy hash without paying twice.
+            mark_agent_payment_failed(settlement["deploy_hash"], f"image gen: {gen_error}")
             raise HTTPException(status_code=500, detail=f"Generation failed: {gen_error}")
 
         # ------------------------------------------------------------------
@@ -2093,8 +2097,18 @@ def _agent_paid_job_response(
     return JSONResponse(status_code=200, content=content, headers=headers)
 
 
-async def _agent_music_background(job_id: str, lyrics: str, tags: str, quality: str):
-    """Background music generation for agent x402 (no token consumption)."""
+async def _agent_music_background(
+    job_id: str,
+    lyrics: str,
+    tags: str,
+    quality: str,
+    settlement: Optional[dict] = None,
+):
+    """Background music generation for agent x402 (no token consumption).
+
+    If generation fails and an on-chain settlement was taken, the payment is
+    marked 'failed' so the agent can retry with the same deploy hash.
+    """
     try:
         update_job(job_id, "processing")
         try:
@@ -2114,17 +2128,32 @@ async def _agent_music_background(job_id: str, lyrics: str, tags: str, quality: 
                     )
         except Exception as gen_error:
             print(f"❌ Agent music generation failed: {gen_error}")
+            if settlement:
+                mark_agent_payment_failed(
+                    settlement["deploy_hash"], f"music gen: {gen_error}"
+                )
             update_job(job_id, "failed", error=f"Generation failed: {str(gen_error)}")
             return
         update_job(job_id, "completed", result={"url": url})
         print(f"✅ Agent music generation completed: {job_id}")
     except Exception as e:
         print(f"❌ Agent music background error: {e}")
+        if settlement:
+            mark_agent_payment_failed(settlement["deploy_hash"], f"music bg: {e}")
         update_job(job_id, "failed", error=str(e))
 
 
-async def _agent_3d_background(job_id: str, image_url: str, with_texture: bool):
-    """Background 3D generation for agent x402 (no token consumption)."""
+async def _agent_3d_background(
+    job_id: str,
+    image_url: str,
+    with_texture: bool,
+    settlement: Optional[dict] = None,
+):
+    """Background 3D generation for agent x402 (no token consumption).
+
+    If generation fails and an on-chain settlement was taken, the payment is
+    marked 'failed' so the agent can retry with the same deploy hash.
+    """
     try:
         update_job(job_id, "processing")
         try:
@@ -2138,12 +2167,18 @@ async def _agent_3d_background(job_id: str, image_url: str, with_texture: bool):
                 )
         except Exception as gen_error:
             print(f"❌ Agent 3D generation failed: {gen_error}")
+            if settlement:
+                mark_agent_payment_failed(
+                    settlement["deploy_hash"], f"3d gen: {gen_error}"
+                )
             update_job(job_id, "failed", error=f"Generation failed: {str(gen_error)}")
             return
         update_job(job_id, "completed", result={"url": url, "withTexture": with_texture})
         print(f"✅ Agent 3D generation completed: {job_id}")
     except Exception as e:
         print(f"❌ Agent 3D background error: {e}")
+        if settlement:
+            mark_agent_payment_failed(settlement["deploy_hash"], f"3d bg: {e}")
         update_job(job_id, "failed", error=str(e))
 
 
@@ -2154,8 +2189,13 @@ async def _agent_video_background(
     duration: int,
     aspect_ratio: str,
     audio: bool,
+    settlement: Optional[dict] = None,
 ):
-    """Background video generation (Seedance 1.5) for agent x402."""
+    """Background video generation (Seedance 1.5) for agent x402.
+
+    If generation fails and an on-chain settlement was taken, the payment is
+    marked 'failed' so the agent can retry with the same deploy hash.
+    """
     try:
         update_job(job_id, "processing")
         try:
@@ -2177,6 +2217,10 @@ async def _agent_video_background(
                 )
         except Exception as gen_error:
             print(f"❌ Agent video generation failed: {gen_error}")
+            if settlement:
+                mark_agent_payment_failed(
+                    settlement["deploy_hash"], f"video gen: {gen_error}"
+                )
             update_job(job_id, "failed", error=f"Generation failed: {str(gen_error)}")
             return
         update_job(job_id, "completed", result={
@@ -2188,6 +2232,8 @@ async def _agent_video_background(
         print(f"✅ Agent video generation completed: {job_id}")
     except Exception as e:
         print(f"❌ Agent video background error: {e}")
+        if settlement:
+            mark_agent_payment_failed(settlement["deploy_hash"], f"video bg: {e}")
         update_job(job_id, "failed", error=str(e))
 
 
@@ -2214,7 +2260,10 @@ async def agent_generate_music(
         return payload
 
     job_id = create_job("music")
-    asyncio.create_task(_agent_music_background(job_id, data.lyrics, data.tags, data.quality))
+    asyncio.create_task(_agent_music_background(
+        job_id, data.lyrics, data.tags, data.quality,
+        settlement=payload if mode == "settled" else None,
+    ))
     return _agent_paid_job_response(
         mode, payload, payment_challenge, "music", job_id, "2-10 minutes"
     )
@@ -2250,7 +2299,10 @@ async def agent_generate_3d(
         return payload
 
     job_id = create_job("3d")
-    asyncio.create_task(_agent_3d_background(job_id, data.imageUrl, data.withTexture))
+    asyncio.create_task(_agent_3d_background(
+        job_id, data.imageUrl, data.withTexture,
+        settlement=payload if mode == "settled" else None,
+    ))
     return _agent_paid_job_response(
         mode, payload, payment_challenge, "3d", job_id, "2-10 minutes",
         price_usd=td_price,
@@ -2297,7 +2349,8 @@ async def agent_generate_video(
 
     job_id = create_job("video")
     asyncio.create_task(_agent_video_background(
-        job_id, data.prompt, data.imageUrl, data.duration, data.aspectRatio, data.audio
+        job_id, data.prompt, data.imageUrl, data.duration, data.aspectRatio, data.audio,
+        settlement=payload if mode == "settled" else None,
     ))
     return _agent_paid_job_response(
         mode, payload, payment_challenge, "video", job_id, "2-10 minutes",
@@ -2864,6 +2917,9 @@ async def agent_generate_tts(
             raise
         except Exception as gen_error:
             print(f"❌ Agent TTS synthesis failed: {gen_error}")
+            # Payment taken but nothing delivered → mark refundable so the
+            # agent can retry with the SAME deploy hash without paying twice.
+            mark_agent_payment_failed(settlement["deploy_hash"], f"tts gen: {gen_error}")
             raise HTTPException(status_code=500, detail=f"TTS failed: {gen_error}")
         finally:
             if mp3_path and os.path.exists(mp3_path):

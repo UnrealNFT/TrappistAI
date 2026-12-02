@@ -374,14 +374,21 @@ def _extract_deploy_hash(deploy: Dict[str, Any]) -> Optional[str]:
 # Idempotency / persistence
 # ---------------------------------------------------------------------------
 def _is_payment_used(deploy_hash: str) -> bool:
-    """Check whether a deploy hash has already been used for an agent payment."""
+    """Check whether a deploy hash has already been used for an agent payment.
+
+    A payment marked 'failed' (generation failed, refundable) does NOT count
+    as used: the agent may retry with the same deploy hash.
+    """
     if sqlalchemy_text is None:
         return False
 
     clean_hash = deploy_hash.lower().strip().replace("hash-", "").replace("deploy-", "")
     with get_db_session() as conn:
         row = conn.execute(
-            sqlalchemy_text("SELECT id FROM agent_payments WHERE deploy_hash = :tx LIMIT 1"),
+            sqlalchemy_text(
+                "SELECT id FROM agent_payments "
+                "WHERE deploy_hash = :tx AND status != 'failed' LIMIT 1"
+            ),
             {"tx": clean_hash},
         ).fetchone()
         return row is not None
@@ -411,7 +418,14 @@ def _record_agent_payment(
                          resource, cost_usd, generated_url, status, created_at)
                     VALUES (:tx, :wallet, :amount, :motes, :resource, :usd, :url,
                             'settled', CURRENT_TIMESTAMP)
-                    ON CONFLICT (deploy_hash) DO NOTHING
+                    ON CONFLICT (deploy_hash) DO UPDATE
+                    SET status = 'settled',
+                        generated_url = EXCLUDED.generated_url,
+                        wallet_address = EXCLUDED.wallet_address,
+                        amount_cspr = EXCLUDED.amount_cspr,
+                        amount_motes = EXCLUDED.amount_motes,
+                        resource = EXCLUDED.resource,
+                        cost_usd = EXCLUDED.cost_usd
                 """),
                 {
                     "tx": clean_hash,
@@ -427,6 +441,40 @@ def _record_agent_payment(
         except Exception as e:
             trans.rollback()
             raise e
+
+
+def mark_agent_payment_failed(deploy_hash: str, reason: str = "") -> bool:
+    """Mark a settled agent payment as failed/refundable.
+
+    Called when the generation the agent paid for fails. The deploy hash is
+    then no longer considered 'used for a delivered result', so a retry with
+    the SAME deploy hash is accepted instead of being rejected as a replay.
+    Returns True if a row was updated.
+    """
+    clean_hash = deploy_hash.lower().strip().replace("hash-", "").replace("deploy-", "")
+    if sqlalchemy_text is None or not clean_hash:
+        return False
+
+    try:
+        with get_db_session() as conn:
+            trans = conn.begin()
+            try:
+                result = conn.execute(
+                    sqlalchemy_text("""
+                        UPDATE agent_payments
+                        SET status = 'failed', generated_url = :reason
+                        WHERE deploy_hash = :tx AND status = 'settled'
+                    """),
+                    {"tx": clean_hash, "reason": f"failed: {reason[:500]}"},
+                )
+                trans.commit()
+                return bool(result.rowcount)
+            except Exception as e:
+                trans.rollback()
+                raise e
+    except Exception as e:
+        print(f"⚠️ Could not mark agent payment {clean_hash[:12]}... as failed: {e}")
+        return False
 
 
 # ---------------------------------------------------------------------------
