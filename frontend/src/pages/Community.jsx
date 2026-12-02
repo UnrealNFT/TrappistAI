@@ -45,6 +45,8 @@ const Community = ({ wallet }) => {
         return <Image className="w-5 h-5" />
       case 'music':
         return <Music className="w-5 h-5" />
+      case 'video':
+        return <Play className="w-5 h-5" />
       case '3d':
         return <Box className="w-5 h-5" />
       default:
@@ -163,6 +165,11 @@ const Community = ({ wallet }) => {
                   {item.assetType === 'music' && (
                     <div className="w-full h-64 bg-gradient-to-br from-green-900/50 to-gray-900/50 flex items-center justify-center">
                       <Music className="w-20 h-20 text-green-400 group-hover:scale-110 transition-transform" />
+                    </div>
+                  )}
+                  {item.assetType === 'video' && (
+                    <div className="w-full h-64 bg-gradient-to-br from-red-900/50 to-gray-900/50 flex items-center justify-center">
+                      <Play className="w-20 h-20 text-red-400 group-hover:scale-110 transition-transform" />
                     </div>
                   )}
                   {item.assetType === '3d' && (

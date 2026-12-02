@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { Gem, Image, Music, Box, ExternalLink, Calendar, Hash, Store, X } from 'lucide-react';
+import { Gem, Image, Music, Box, ExternalLink, Calendar, Hash, Store, X, Play } from 'lucide-react';
 
 const MyRWA = ({ wallet }) => {
   const [tokens, setTokens] = useState([]);
@@ -51,6 +51,8 @@ const MyRWA = ({ wallet }) => {
         return <Image className="w-6 h-6" />;
       case 'music':
         return <Music className="w-6 h-6" />;
+      case 'video':
+        return <Play className="w-6 h-6" />;
       case '3d':
         return <Box className="w-6 h-6" />;
       default:
@@ -186,6 +188,12 @@ const MyRWA = ({ wallet }) => {
                   {token.assetType === 'music' && (
                     <div className="flex items-center justify-center h-full">
                       <Music className="w-24 h-24 text-purple-400" />
+                    </div>
+                  )}
+                  
+                  {token.assetType === 'video' && (
+                    <div className="flex items-center justify-center h-full bg-gradient-to-br from-red-900/40 to-gray-900/40">
+                      <Play className="w-24 h-24 text-red-400" />
                     </div>
                   )}
                   

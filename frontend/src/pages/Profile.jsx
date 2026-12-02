@@ -134,6 +134,8 @@ export default function Profile({ wallet }) {
         return <ImageIcon className="w-6 h-6" />
       case 'music':
         return <Music className="w-6 h-6" />
+      case 'video':
+        return <Play className="w-6 h-6" />
       case '3d':
         return <Box className="w-6 h-6" />
       default:
@@ -412,6 +414,11 @@ export default function Profile({ wallet }) {
                       {token.assetType === 'music' && (
                         <div className="w-full h-48 bg-gradient-to-br from-green-900/50 to-gray-900/50 flex items-center justify-center">
                           <Music className="w-16 h-16 text-green-400" />
+                        </div>
+                      )}
+                      {token.assetType === 'video' && (
+                        <div className="w-full h-48 bg-gradient-to-br from-red-900/50 to-gray-900/50 flex items-center justify-center">
+                          <Play className="w-16 h-16 text-red-400" />
                         </div>
                       )}
                       {token.assetType === '3d' && (

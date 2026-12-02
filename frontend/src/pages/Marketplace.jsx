@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { ShoppingCart, Image, Music, Box, TrendingUp, Gem, X, Check } from 'lucide-react';
+import { ShoppingCart, Image, Music, Box, TrendingUp, Gem, X, Check, Play } from 'lucide-react';
 
 const Marketplace = ({ wallet }) => {
   const [listings, setListings] = useState([]);
@@ -38,6 +38,8 @@ const Marketplace = ({ wallet }) => {
         return <Image className="w-5 h-5" />;
       case 'music':
         return <Music className="w-5 h-5" />;
+      case 'video':
+        return <Play className="w-5 h-5" />;
       case '3d':
         return <Box className="w-5 h-5" />;
       default:
@@ -171,6 +173,12 @@ const Marketplace = ({ wallet }) => {
                     </div>
                   )}
                   
+                  {listing.asset.type === 'video' && (
+                    <div className="flex items-center justify-center h-full bg-gradient-to-br from-red-900/40 to-gray-900/40">
+                      <Play className="w-24 h-24 text-red-400" />
+                    </div>
+                  )}
+                  
                   {listing.asset.type === '3d' && (
                     <div className="flex items-center justify-center h-full">
                       <Box className="w-24 h-24 text-blue-400" />
@@ -274,6 +282,11 @@ const Marketplace = ({ wallet }) => {
                       {selectedListing.asset.type === 'music' && (
                         <div className="flex items-center justify-center h-full">
                           <Music className="w-32 h-32 text-purple-400" />
+                        </div>
+                      )}
+                      {selectedListing.asset.type === 'video' && (
+                        <div className="flex items-center justify-center h-full bg-gradient-to-br from-red-900/40 to-gray-900">
+                          <Play className="w-32 h-32 text-red-400" />
                         </div>
                       )}
                       {selectedListing.asset.type === '3d' && (
