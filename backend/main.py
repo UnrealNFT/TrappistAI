@@ -1842,6 +1842,12 @@ async def agent_generate_image(
             raise HTTPException(status_code=400, detail="Missing deployJson or wallet in payment proof")
 
         # ------------------------------------------------------------------
+        # STEP 2.5: CHECK WAVESPEED AVAILABILITY
+        # ------------------------------------------------------------------
+        if not wavespeed.check_wavespeed_status():
+            raise HTTPException(status_code=503, detail="backend no debit - generation service unavailable")
+
+        # ------------------------------------------------------------------
         # STEP 3: SETTLE PAYMENT
         # ------------------------------------------------------------------
         try:
@@ -2259,6 +2265,9 @@ async def agent_generate_music(
     if mode == "challenge":
         return payload
 
+    if not wavespeed.check_wavespeed_status():
+        raise HTTPException(status_code=503, detail="backend no debit - generation service unavailable")
+
     job_id = create_job("music")
     asyncio.create_task(_agent_music_background(
         job_id, data.lyrics, data.tags, data.quality,
@@ -2297,6 +2306,9 @@ async def agent_generate_3d(
     )
     if mode == "challenge":
         return payload
+
+    if not wavespeed.check_wavespeed_status():
+        raise HTTPException(status_code=503, detail="backend no debit - generation service unavailable")
 
     job_id = create_job("3d")
     asyncio.create_task(_agent_3d_background(
@@ -2346,6 +2358,9 @@ async def agent_generate_video(
     )
     if mode == "challenge":
         return payload
+
+    if not wavespeed.check_wavespeed_status():
+        raise HTTPException(status_code=503, detail="backend no debit - generation service unavailable")
 
     job_id = create_job("video")
     asyncio.create_task(_agent_video_background(

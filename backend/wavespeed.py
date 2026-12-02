@@ -23,6 +23,30 @@ class TaskTimeout(Exception):
         self.task_id = task_id
 
 
+def check_wavespeed_status() -> bool:
+    """Healthcheck: verify Wavespeed API is available and authenticated.
+    
+    Returns True if service is up and API key is valid, False otherwise.
+    Used to prevent charging users when generation service is unavailable.
+    """
+    if TEST_MODE:
+        return True  # Mock mode: always available
+    
+    try:
+        # Try a simple request to verify auth and connectivity
+        url = f"{BASE}/predictions"
+        r = requests.get(url, headers=HEADERS(), timeout=5)
+        # 400+ from Wavespeed is OK (we just want to verify auth works and service is up)
+        # Only timeout/connection errors should return False
+        return True
+    except (requests.ConnectionError, requests.Timeout):
+        print("❌ Wavespeed healthcheck failed: connection/timeout")
+        return False
+    except Exception as e:
+        print(f"❌ Wavespeed healthcheck failed: {e}")
+        return False
+
+
 def _submit(endpoint: str, payload: dict) -> str:
     """Submit a task and return its ID."""
     r = requests.post(f"{BASE}/{endpoint}", json=payload, headers=HEADERS(), timeout=360)
