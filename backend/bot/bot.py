@@ -1215,7 +1215,7 @@ async def on_quality_choice(update: Update, context) -> int:
     context.user_data["quality"] = quality  # "hm" or "hd"
     
     model_name = "HeartMuLa" if quality == "hm" else "MiniMax 2.5 HD"
-    tokens_needed = 15  # flat price, both engines
+    cost_usd = BOT_GENERATION_PRICES_USD["music"]  # $0.35 for all models
     await q.edit_message_text(
         f"✅ *{model_name}* selected (${cost_usd:.2f} USD)\n\n"
         "🥁 *Step 2/4 — Pick a genre* — or *type your own beat*:\n"
@@ -1719,19 +1719,19 @@ async def cmd_start(update: Update, context) -> None:
     elif is_new_user(uid):
         _db.execute("INSERT OR IGNORE INTO users(user_id, tokens) VALUES(?,0)", (uid,))
         _db.commit()
-        bonus = "\n\n💬 Free chat available — */topup* to generate images/music"
+        bonus = "\n\n💬 Free chat available — */topup* to get credits"
     else:
-        bal = get_tokens(uid)
-        bonus = f"\n\n💰 Your balance: *{bal} token(s)*"
+        balance = get_credits_usd(uid)
+        bonus = f"\n\n💰 Your balance: `${balance['total_usd_equivalent']:.2f}` USD"
     await update.message.reply_text(
         "🎨 *TrappistAI* — AI Images & Music\n\n"
-        "🖼 */image* `prompt` → FLUX.1 image *(~5s)* — *1 token*\n"
-        "🎵 */music* → Complete song *(2-3 min)* — *10 tokens*\n"
-        "🧊 */3d* → turn an image into a 3D model — *20 tokens*\n"
+        "🖼 */image* `prompt` → FLUX.1 image *(~5s)* — *$0.01 USD*\n"
+        "🎵 */music* → Complete song *(2-3 min)* — *$0.35 USD*\n"
+        "🧊 */3d* → turn an image into a 3D model — *$0.50-$0.75 USD*\n"
         "🎬 */mp4c* → MP3 → MP4 converter *(free)*\n"
         "💬 */text* `question` → Llama 3.3 chat *(free)*\n"
-        "💰 */balance* → Check your tokens\n"
-        "🔋 */topup* → Buy more tokens"
+        "💰 */balance* → Check your credits\n"
+        "🔋 */topup* → Buy more credits"
         f"{bonus}",
         parse_mode=ParseMode.MARKDOWN,
     )
@@ -1916,22 +1916,24 @@ async def cmd_verify(update: Update, context) -> None:
                     )
                     print(f"🔄 Transferred {gifted} gifted tokens from placeholder to {wallet[:10]}...")
                 
-                # Get user's token balance
+                # Get user's balance (both tokens and credits_usd)
                 cur.execute("""
-                    SELECT tokens FROM users WHERE wallet_address = %s
+                    SELECT tokens, COALESCE(credits_usd, 0) as credits_usd FROM users WHERE wallet_address = %s
                 """, (wallet,))
                 balance_row = cur.fetchone()
                 tokens = balance_row[0] if balance_row else 0
+                credits_usd = balance_row[1] if balance_row else 0
+                total_usd = credits_usd + (tokens * 0.01)
                 
                 conn.commit()
                 
-                print(f"✅ Verified @{username} (uid={uid}) for wallet {wallet[:10]}... with code {code} - Balance: {tokens} tokens")
+                print(f"✅ Verified @{username} (uid={uid}) for wallet {wallet[:10]}... with code {code} - Balance: ${total_usd:.2f} USD")
                 
                 await update.message.reply_text(
                     "✅ *Account verified successfully!*\n\n"
                     f"📱 Telegram: @{username}\n"
                     f"💼 Wallet: `{wallet[:20]}...`\n"
-                    f"💰 Balance: *{tokens} token(s)*\n\n"
+                    f"💰 Balance: `${total_usd:.2f} USD`\n\n"
                     "🎨 Your generations are now synced between website and Telegram!",
                     parse_mode=ParseMode.MARKDOWN,
                 )
@@ -2076,23 +2078,24 @@ async def cmd_about(update: Update, context) -> None:
 
 async def cmd_balance(update: Update, context) -> None:
     uid = update.effective_user.id
-    bal = get_tokens(uid)
+    balance = get_credits_usd(uid)
     await update.message.reply_text(
-        f"💰 *Your TrappistAI balance:* `{bal}` token(s)\n\n"
-        "🖼 Image = 1 token\n"
-        "🎵 Music = 10 tokens\n"
+        f"💰 *Your TrappistAI balance:* `${balance['total_usd_equivalent']:.2f} USD`\n\n"
+        "🖼 Image = $0.01\n"
+        "🎵 Music = $0.35\n"
+        "🧊 3D = $0.50-$0.75\n"
         "💬 Chat = *free* (Ollama local)\n\n"
-        "_/topup to buy more_",
+        "_/topup to buy more credits_",
         parse_mode=ParseMode.MARKDOWN,
     )
 
 
 async def cmd_topup(update: Update, context) -> None:
     uid = update.effective_user.id
-    bal = get_tokens(uid)
+    balance = get_credits_usd(uid)
     await update.message.reply_text(
-        f"💵 <b>Current balance:</b> {bal} token(s)\n\n"
-        "🔋 <b>Buy tokens on the website:</b>\n"
+        f"💵 <b>Current balance:</b> <code>${balance['total_usd_equivalent']:.2f} USD</code>\n\n"
+        "🔋 <b>Buy credits on the website:</b>\n"
         "👉 https://trappist.land/buy-credits\n\n"
         "Secure crypto payment (CSPR)",
         parse_mode=ParseMode.HTML,
@@ -2808,8 +2811,8 @@ async def _post_init(app):
         BotCommand("tts", "Text to speech (voice note)"),
         BotCommand("text", "Chat with the AI"),
         BotCommand("news", "Latest crypto news"),
-        BotCommand("balance", "Check your token balance"),
-        BotCommand("topup", "Buy more tokens"),
+        BotCommand("balance", "Check your credit balance"),
+        BotCommand("topup", "Buy more credits"),
         BotCommand("link", "Link the TrappistAI website"),
         BotCommand("help", "Show help"),
         BotCommand("cancel", "Cancel the current action"),
