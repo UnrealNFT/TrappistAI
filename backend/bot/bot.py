@@ -1585,18 +1585,21 @@ async def on_3d_quality(update: Update, context) -> int:
     
     # Determine model and cost (parity website + x402)
     if choice == "notex":
-        cost = 25
+        cost_usd = BOT_GENERATION_PRICES_USD["3d_no_texture"]
         model_name = "Hunyuan-3D V3.1"
         use_texture = False
     else:  # tex
-        cost = 35
+        cost_usd = BOT_GENERATION_PRICES_USD["3d_with_texture"]
         model_name = "Tripo3D v2.5"
         use_texture = True
     
-    # Check tokens
-    if not consume_tokens(uid, cost, update.effective_user.username or ""):
-        bal = get_tokens(uid)
-        await q.answer(f"❌ {cost} tokens required (balance: {bal})", show_alert=True)
+    # Try to consume USD credits
+    consumption_result = consume_credits_usd(uid, cost_usd, update.effective_user.username or "")
+    
+    if not consumption_result["success"]:
+        # Insufficient balance
+        balance = get_credits_usd(uid)
+        await q.answer(f"❌ ${cost_usd:.2f} USD required (balance: ${balance['total_usd_equivalent']:.2f})", show_alert=True)
         return S_3D_QUALITY
     
     try:
@@ -1624,10 +1627,10 @@ async def on_3d_quality(update: Update, context) -> int:
             )
         except Exception as retry_err:
             logger.error("3D retry failed: %s", retry_err)
-            # Refund tokens on definitive timeout (add_tokens routes to PG or SQLite)
+            # Refund USD credits on definitive timeout
             try:
-                add_tokens(uid, cost)
-                refund_note = f"\n💰 Your {cost} tokens have been refunded."
+                add_credits_usd(uid, cost_usd)
+                refund_note = f"\n💰 Your ${cost_usd:.2f} USD credit has been refunded."
             except Exception as refund_err:
                 logger.error("3D refund failed: %s", refund_err)
                 refund_note = "\n⚠️ Refund failed — contact admin with the Task ID."
@@ -1635,17 +1638,17 @@ async def on_3d_quality(update: Update, context) -> int:
                 f"❌ *3D generation timed out*\n\n"
                 f"⚠️ The model may still be generating on WaveSpeed.\n"
                 f"🆔 Task ID: `{e.task_id}`\n\n"
-                f"💰 Your {cost} tokens have been refunded.{refund_note}",
+                f"💰 Your ${cost_usd:.2f} USD credit has been refunded.{refund_note}",
                 parse_mode=ParseMode.MARKDOWN,
             )
             context.user_data.clear()
             return ConversationHandler.END
     except Exception as e:
         logger.error("3D generation error: %s", e)
-        # Refund tokens on hard failure
+        # Refund USD credits on hard failure
         try:
-            add_tokens(uid, cost)
-            refund_note = f"\n💰 Your {cost} tokens have been refunded."
+            add_credits_usd(uid, cost_usd)
+            refund_note = f"\n💰 Your ${cost_usd:.2f} USD credit has been refunded."
         except Exception as refund_err:
             logger.error("3D refund failed: %s", refund_err)
             refund_note = "\n⚠️ Refund failed — contact admin."
@@ -3072,6 +3075,11 @@ def _vid_cost(duration: int) -> int:
     # Covers Seedance cost (~$0.36 / 5s+audio, ~$0.72 / 10s+audio) with ~40% margin.
     return 25 if int(duration) <= 5 else 50
 
+def _vid_cost_usd(duration: int) -> float:
+    """Get USD cost for video generation based on duration."""
+    # USD pricing for video: $0.50 per 5s, $1.00 per 10s, audio included
+    return 0.50 if int(duration) <= 5 else 1.00
+
 
 def _crop_to_ratio_bytes(raw: bytes, ratio_str: str) -> bytes:
     """Center-crop image bytes to the target aspect ratio (e.g. '16:9'). JPEG out."""
@@ -3326,11 +3334,15 @@ async def on_vid_audio(update: Update, context) -> int:
     mode = context.user_data.get("vid_mode", "t2v")
     prompt = context.user_data.get("vid_prompt", "")
     duration = int(context.user_data.get("vid_duration", 5))
-    cost = _vid_cost(duration)
+    cost_usd = _vid_cost_usd(duration)
 
-    if not consume_tokens(uid, cost, update.effective_user.username or ""):
-        bal = get_tokens(uid)
-        await q.answer(f"❌ {cost} tokens required (balance: {bal})", show_alert=True)
+    # Try to consume USD credits
+    consumption_result = consume_credits_usd(uid, cost_usd, update.effective_user.username or "")
+    
+    if not consumption_result["success"]:
+        # Insufficient balance
+        balance = get_credits_usd(uid)
+        await q.answer(f"❌ ${cost_usd:.2f} USD required (balance: ${balance['total_usd_equivalent']:.2f})", show_alert=True)
         return S_VID_AUDIO
 
     await q.edit_message_text(
@@ -3363,21 +3375,21 @@ async def on_vid_audio(update: Update, context) -> int:
             )
         await q.message.reply_video(url, caption="✅ Here is your video!", supports_streaming=True)
     except wavespeed.TaskTimeout:
-        # Refund tokens (add_tokens routes to PG or SQLite automatically)
+        # Refund USD credits
         try:
-            add_tokens(uid, cost)
+            add_credits_usd(uid, cost_usd)
         except Exception as refund_err:
             logger.error("Video refund failed: %s", refund_err)
         await q.message.reply_text(
-            "⏳ The video is taking longer than expected. Your tokens were refunded — try again."
+            f"⏳ The video is taking longer than expected. Your ${cost_usd:.2f} USD credit was refunded — try again."
         )
     except Exception as e:
-        # Refund tokens on failure
+        # Refund USD credits on failure
         try:
-            add_tokens(uid, cost)
+            add_credits_usd(uid, cost_usd)
         except Exception as refund_err:
             logger.error("Video refund failed: %s", refund_err)
-        await q.message.reply_text(f"❌ Video generation failed: `{str(e)[:200]}`\n(tokens refunded)",
+        await q.message.reply_text(f"❌ Video generation failed: `{str(e)[:200]}`\n(${cost_usd:.2f} USD refunded)",
                                    parse_mode=ParseMode.MARKDOWN)
     finally:
         context.user_data.clear()
