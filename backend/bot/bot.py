@@ -999,13 +999,17 @@ async def _generate_and_send(update: Update, context) -> int:
     
     # Flat price for both engines (parity website + x402 $0.35)
     quality = ud.get("quality", "hm")  # Default to HeartMuLa if not set
-    tokens_needed = 15
+    cost_usd = BOT_GENERATION_PRICES_USD["music"]
     model_name = "HeartMuLa" if quality == "hm" else "MiniMax 2.5 HD"
     
-    if not consume_tokens(uid, tokens_needed, update.effective_user.username or ""):
-        bal = get_tokens(uid)
+    # Try to consume USD credits
+    consumption_result = consume_credits_usd(uid, cost_usd, update.effective_user.username or "")
+    
+    if not consumption_result["success"]:
+        # Insufficient balance
+        balance = get_credits_usd(uid)
         await update.effective_message.reply_text(
-            f"❌ *{tokens_needed} tokens required to generate {model_name} song* — Balance: `{bal}` token(s)\n"
+            f"❌ *${cost_usd:.2f} USD required to generate {model_name} song* — Balance: `${balance['total_usd_equivalent']:.2f}`\n"
             "💰 Use `/topup` to buy more.",
             parse_mode=ParseMode.MARKDOWN,
         )
@@ -1094,10 +1098,10 @@ async def _generate_and_send(update: Update, context) -> int:
             )
         except Exception as e2:
             logger.error("Music timeout + retry failed: %s", e2)
-            # Refund tokens — generation definitively failed
+            # Refund USD credits — generation definitively failed
             try:
-                add_tokens(uid, tokens_needed)
-                refund_note = f"\n💰 Your {tokens_needed} tokens have been refunded."
+                add_credits_usd(uid, cost_usd)
+                refund_note = f"\n💰 Your ${cost_usd:.2f} USD credit has been refunded."
             except Exception as refund_err:
                 logger.error("Music refund failed: %s", refund_err)
                 refund_note = "\n⚠️ Refund failed — contact admin with the Task ID."
@@ -1113,10 +1117,10 @@ async def _generate_and_send(update: Update, context) -> int:
     except Exception as e:
         progress_task.cancel()
         logger.error("Music error: %s", e)
-        # Refund tokens on hard failure
+        # Refund USD credits on hard failure
         try:
-            add_tokens(uid, tokens_needed)
-            refund_note = f"\n💰 Your {tokens_needed} tokens have been refunded."
+            add_credits_usd(uid, cost_usd)
+            refund_note = f"\n💰 Your ${cost_usd:.2f} USD credit has been refunded."
         except Exception as refund_err:
             logger.error("Music refund failed: %s", refund_err)
             refund_note = "\n⚠️ Refund failed — contact admin."
