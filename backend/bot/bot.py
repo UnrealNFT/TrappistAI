@@ -3018,14 +3018,19 @@ async def on_tts_voice(update: Update, context) -> int:
 
     voice_key = None if choice == "auto" else choice
 
-    # Charge 1 token (parity website /api/tts + x402 $0.005)
+    # Charge $0.005 USD (parity website /api/tts + x402)
     uid = update.effective_user.id
-    if not consume_tokens(uid, 1, update.effective_user.username or ""):
-        bal = get_tokens(uid)
-        await q.answer(f"❌ 1 token required (balance: {bal}) — use /topup", show_alert=True)
+    cost_usd = BOT_GENERATION_PRICES_USD["tts"]
+    
+    consumption_result = consume_credits_usd(uid, cost_usd, update.effective_user.username or "")
+    
+    if not consumption_result["success"]:
+        # Insufficient balance
+        balance = get_credits_usd(uid)
+        await q.answer(f"❌ ${cost_usd:.3f} USD required (balance: ${balance['total_usd_equivalent']:.2f}) — use /topup", show_alert=True)
         return S_TTS_VOICE
 
-    await q.edit_message_text("🎙 Generating voice note… ⏳ _(1 token)_", parse_mode=ParseMode.MARKDOWN)
+    await q.edit_message_text(f"🎙 Generating voice note… ⏳ _(${cost_usd:.3f} USD)_", parse_mode=ParseMode.MARKDOWN)
 
     mp3_path = ogg_path = None
     try:
@@ -3044,14 +3049,14 @@ async def on_tts_voice(update: Update, context) -> int:
         except Exception:
             pass
     except Exception as e:
-        # Refund the token on failure
+        # Refund the USD credits on failure
         try:
-            add_tokens(uid, 1)
+            add_credits_usd(uid, cost_usd)
         except Exception:
             pass
         await context.bot.send_message(
             chat_id=q.message.chat_id,
-            text=f"❌ TTS failed: `{str(e)[:200]}`\n(token refunded)",
+            text=f"❌ TTS failed: `{str(e)[:200]}`\n(${cost_usd:.3f} USD refunded)",
             parse_mode=ParseMode.MARKDOWN,
         )
     finally:
