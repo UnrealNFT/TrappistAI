@@ -315,6 +315,247 @@ async def get_payment_history(wallet_address: str) -> list:
         return payments
 
 
+# ============================================================================
+# USD CREDITS SYSTEM (NEW — 2026-12-04)
+# ============================================================================
+# Parallel system: users have both `tokens` (old) and `credits_usd` (new).
+# When consuming credits, deduct from credits_usd first. If exhausted, fall
+# back to tokens (converted at 1 token = $0.01).
+# ============================================================================
+
+async def get_user_credits_usd(wallet_address: str) -> dict:
+    """
+    Get user's credit balance (USD credits + remaining tokens converted to USD).
+    Returns:
+    {
+        "credits_usd": float,     # USD credits balance
+        "tokens": int,            # Legacy tokens (may be 0)
+        "total_usd": float,       # credits_usd + (tokens * 0.01)
+        "has_usd_credits": bool   # True if credits_usd > 0
+    }
+    """
+    wallet_normalized = wallet_address.lower().strip()
+    with engine.connect() as conn:
+        result = conn.execute(
+            text("""
+                SELECT 
+                    COALESCE(credits_usd, 0.0) as credits_usd,
+                    COALESCE(tokens, 0) as tokens
+                FROM users 
+                WHERE wallet_address = :wallet 
+                LIMIT 1
+            """),
+            {"wallet": wallet_normalized}
+        )
+        row = result.fetchone()
+        if not row:
+            return {
+                "credits_usd": 0.0,
+                "tokens": 0,
+                "total_usd": 0.0,
+                "has_usd_credits": False
+            }
+        
+        credits_usd = float(row[0])
+        tokens = int(row[1])
+        total_usd = credits_usd + (tokens * 0.01)
+        
+        return {
+            "credits_usd": credits_usd,
+            "tokens": tokens,
+            "total_usd": total_usd,
+            "has_usd_credits": credits_usd > 0
+        }
+
+
+async def add_credits_usd(wallet_address: str, amount_usd: float) -> float:
+    """
+    Add USD credits to user account.
+    Returns the new credit balance.
+    """
+    wallet_normalized = wallet_address.lower().strip()
+    with engine.connect() as conn:
+        trans = conn.begin()
+        try:
+            # Ensure user exists
+            conn.execute(
+                text("""
+                    INSERT INTO users (wallet_address, credits_usd, created_at, updated_at)
+                    VALUES (:wallet, :amount, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+                    ON CONFLICT (wallet_address)
+                    DO UPDATE SET 
+                        credits_usd = users.credits_usd + :amount,
+                        updated_at = CURRENT_TIMESTAMP
+                """),
+                {"wallet": wallet_normalized, "amount": amount_usd}
+            )
+            
+            # Read back new balance
+            result = conn.execute(
+                text("SELECT credits_usd FROM users WHERE wallet_address = :wallet LIMIT 1"),
+                {"wallet": wallet_normalized}
+            )
+            row = result.fetchone()
+            new_balance = float(row[0]) if row else 0.0
+            
+            trans.commit()
+            return new_balance
+        except Exception as e:
+            trans.rollback()
+            print(f"[DB] Error adding credits: {e}")
+            raise
+
+
+async def consume_credits_usd(wallet_address: str, cost_usd: float, gen_type: str, prompt: str) -> bool:
+    """
+    Consume USD credits for generation.
+    Strategy:
+      1. Try to deduct from credits_usd first
+      2. If insufficient, fall back to tokens (1 token = $0.01)
+      3. If still insufficient, return False
+    
+    Returns True if successful, False if insufficient balance.
+    """
+    wallet_normalized = wallet_address.lower().strip()
+    with engine.connect() as conn:
+        trans = conn.begin()
+        try:
+            # Get current balance
+            result = conn.execute(
+                text("""
+                    SELECT 
+                        COALESCE(credits_usd, 0.0) as credits_usd,
+                        COALESCE(tokens, 0) as tokens
+                    FROM users 
+                    WHERE wallet_address = :wallet 
+                    LIMIT 1
+                """),
+                {"wallet": wallet_normalized}
+            )
+            row = result.fetchone()
+            if not row:
+                trans.rollback()
+                return False
+            
+            credits_usd = float(row[0])
+            tokens = int(row[1])
+            tokens_as_usd = tokens * 0.01
+            total_available = credits_usd + tokens_as_usd
+            
+            # Check if sufficient
+            if total_available < cost_usd:
+                trans.rollback()
+                return False
+            
+            # Deduct from credits_usd first, then from tokens
+            credits_to_use = min(cost_usd, credits_usd)
+            remaining_cost = cost_usd - credits_to_use
+            tokens_to_use = int(remaining_cost / 0.01) if remaining_cost > 0 else 0
+            
+            # Update credits_usd
+            conn.execute(
+                text("""
+                    UPDATE users 
+                    SET credits_usd = credits_usd - :amount,
+                        updated_at = CURRENT_TIMESTAMP
+                    WHERE wallet_address = :wallet
+                """),
+                {"amount": credits_to_use, "wallet": wallet_normalized}
+            )
+            
+            # Update tokens (if needed)
+            if tokens_to_use > 0:
+                conn.execute(
+                    text("""
+                        UPDATE users 
+                        SET tokens = tokens - :tokens,
+                            updated_at = CURRENT_TIMESTAMP
+                        WHERE wallet_address = :wallet
+                    """),
+                    {"tokens": tokens_to_use, "wallet": wallet_normalized}
+                )
+            
+            # Log generation
+            conn.execute(
+                text("""
+                    INSERT INTO generations (wallet_address, type, prompt, tokens_spent, cost_usd)
+                    VALUES (:wallet, :type, :prompt, :tokens, :cost_usd)
+                """),
+                {
+                    "wallet": wallet_normalized,
+                    "type": gen_type,
+                    "prompt": prompt[:500] if prompt else "",
+                    "tokens": tokens_to_use,
+                    "cost_usd": cost_usd
+                }
+            )
+            
+            trans.commit()
+            return True
+        except Exception as e:
+            trans.rollback()
+            print(f"[DB] Error consuming credits: {e}")
+            raise
+
+
+async def process_payment_usd(wallet_address: str, tx_hash: str, amount_cspr: float, amount_usd: float, package_name: str) -> bool:
+    """
+    Process payment: save payment record and credit USD credits.
+    Returns True if successful, False if already processed.
+    """
+    wallet_normalized = wallet_address.lower().strip()
+    tx_normalized = tx_hash.lower().strip()
+    
+    with engine.connect() as conn:
+        trans = conn.begin()
+        try:
+            # Check if already processed
+            result = conn.execute(
+                text("SELECT id FROM payments WHERE transaction_hash = :tx LIMIT 1"),
+                {"tx": tx_normalized}
+            )
+            if result.fetchone():
+                trans.rollback()
+                return False  # Already processed
+            
+            # Save payment
+            conn.execute(
+                text("""
+                    INSERT INTO payments 
+                    (wallet_address, amount_cspr, amount_usd, credits_purchased, package_name, transaction_hash, network, status, confirmed_at)
+                    VALUES (:wallet, :amount_cspr, :amount_usd, :credits, :package, :tx, 'mainnet', 'confirmed', CURRENT_TIMESTAMP)
+                """),
+                {
+                    "wallet": wallet_normalized,
+                    "amount_cspr": amount_cspr,
+                    "amount_usd": amount_usd,
+                    "credits": amount_usd,
+                    "package": package_name,
+                    "tx": tx_normalized
+                }
+            )
+            
+            # Credit USD credits
+            conn.execute(
+                text("""
+                    INSERT INTO users (wallet_address, credits_usd, created_at, updated_at)
+                    VALUES (:wallet, :amount, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+                    ON CONFLICT (wallet_address)
+                    DO UPDATE SET 
+                        credits_usd = users.credits_usd + :amount,
+                        updated_at = CURRENT_TIMESTAMP
+                """),
+                {"wallet": wallet_normalized, "amount": amount_usd}
+            )
+            
+            trans.commit()
+            return True
+        except Exception as e:
+            trans.rollback()
+            print(f"[DB] Error processing USD payment: {e}")
+            raise
+
+
 if __name__ == "__main__":
     """Test database connection"""
     print("Testing database connection...")
