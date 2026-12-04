@@ -51,6 +51,73 @@ def migrate_database():
             
             print(f"✅ crypto_news table created with {column_count} columns")
         
+        # Migration: Add USD credits system
+        print("📊 Checking USD credits schema...")
+        
+        # Check if credits_usd column exists
+        cur.execute("""
+            SELECT EXISTS (
+                SELECT FROM information_schema.columns 
+                WHERE table_name = 'users' AND column_name = 'credits_usd'
+            )
+        """)
+        credits_col_exists = cur.fetchone()[0]
+        
+        if not credits_col_exists:
+            print("📊 Adding USD credits columns to users table...")
+            cur.execute("""
+                ALTER TABLE users 
+                ADD COLUMN credits_usd NUMERIC(10, 2) DEFAULT 0
+            """)
+            cur.execute("""
+                CREATE INDEX IF NOT EXISTS idx_users_credits ON users(credits_usd)
+            """)
+            print("✅ Added credits_usd to users table")
+        else:
+            print("✅ credits_usd column already exists")
+        
+        # Add USD columns to payments table
+        cur.execute("""
+            SELECT EXISTS (
+                SELECT FROM information_schema.columns 
+                WHERE table_name = 'payments' AND column_name = 'amount_usd'
+            )
+        """)
+        payment_usd_exists = cur.fetchone()[0]
+        
+        if not payment_usd_exists:
+            print("📊 Adding USD columns to payments table...")
+            cur.execute("""
+                ALTER TABLE payments 
+                ADD COLUMN amount_usd NUMERIC(10, 2) DEFAULT NULL
+            """)
+            cur.execute("""
+                ALTER TABLE payments 
+                ADD COLUMN credits_purchased NUMERIC(10, 2) DEFAULT NULL
+            """)
+            print("✅ Added USD columns to payments table")
+        else:
+            print("✅ payments table already has USD columns")
+        
+        # Add cost_usd to generations table
+        cur.execute("""
+            SELECT EXISTS (
+                SELECT FROM information_schema.columns 
+                WHERE table_name = 'generations' AND column_name = 'cost_usd'
+            )
+        """)
+        gen_usd_exists = cur.fetchone()[0]
+        
+        if not gen_usd_exists:
+            print("📊 Adding cost_usd column to generations table...")
+            cur.execute("""
+                ALTER TABLE generations 
+                ADD COLUMN cost_usd NUMERIC(10, 2) DEFAULT NULL
+            """)
+            print("✅ Added cost_usd to generations table")
+        else:
+            print("✅ generations table already has cost_usd column")
+        
         cur.close()
         conn.close()
         
