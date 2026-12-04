@@ -472,7 +472,7 @@ export default function BuyCredits({ wallet, balance, provider, onPurchaseComple
                 <div className="mt-6 text-center">
                   <p className="text-green-300/60 text-sm">
                     Need help?{' '}
-                    <aa
+                    <a
                       href="https://cspr.live/"
                       target="_blank"
                       rel="noopener noreferrer"
