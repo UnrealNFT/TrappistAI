@@ -25,7 +25,8 @@ from sqlalchemy import text
 
 from cspr_listener import listen_payments
 from db import get_db_session, get_user_balance, consume_user_tokens, get_payment_history, process_payment_usd, get_user_credits_usd
-from pricing_usd import CREDIT_PACKS_USD, get_cspr_usd_rate
+from pricing_usd import CREDIT_PACKS_USD
+from prices import get_cspr_usd_rate
 import wavespeed
 import r2_storage
 import tts
@@ -1141,7 +1142,7 @@ async def buy_credits_mainnet_x402(
         
         # Get live CSPR/USD rate
         try:
-            rate_cspr_to_usd = await get_cspr_usd_rate()
+            rate_cspr_to_usd = get_cspr_usd_rate()
         except Exception as e:
             print(f"⚠️ Failed to fetch CSPR/USD rate: {e}")
             rate_cspr_to_usd = 0.0025  # Fallback
