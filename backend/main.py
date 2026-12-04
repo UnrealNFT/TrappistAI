@@ -353,14 +353,20 @@ async def health():
 @app.get("/api/user/{wallet_address}/balance")
 @limiter.limit("100/minute")
 async def get_balance(request: Request, wallet_address: str):
-    """Get user's token balance"""
+    """Get user's USD credits balance (with token fallback for legacy users)"""
     try:
         # Normalize to lowercase
         wallet_normalized = wallet_address.lower().strip()
         print(f"💰 Balance request for: {wallet_normalized[:20]}...")
-        balance = await get_user_balance(wallet_normalized)
-        print(f"💰 Balance returned: {balance} tokens")
-        return {"success": True, "tokens": balance}
+        credits_data = await get_user_credits_usd(wallet_normalized)
+        print(f"💰 Balance returned: ${credits_data['total_usd']:.2f} USD ({credits_data['credits_usd']:.2f} USD + {credits_data['tokens']} tokens fallback)")
+        return {
+            "success": True,
+            "credits_usd": credits_data["credits_usd"],
+            "tokens": credits_data["tokens"],
+            "total_usd": credits_data["total_usd"],
+            "currency": "USD"
+        }
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
