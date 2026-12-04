@@ -3,18 +3,23 @@ import { Wallet, Loader2, CheckCircle, XCircle, AlertCircle, ChevronDown } from 
 import { CLPublicKey, DeployUtil } from 'casper-js-sdk'
 import SEO from '../components/SEO'
 
+// USD Credit Packs (mainnet x402 pricing)
 const PACKAGES = [
-  { name: 'Starter', tokens: 100, cspr: 1000, popular: true } // PRODUCTION: 1000 CSPR
+  { name: 'Starter', pack: 'starter', usd: 2.20, popular: false },
+  { name: 'Small', pack: 'small', usd: 5.00, popular: false },
+  { name: 'Medium', pack: 'medium', usd: 10.00, popular: true },
+  { name: 'Large', pack: 'large', usd: 20.00, popular: false },
+  { name: 'XL', pack: 'xl', usd: 50.00, popular: false },
 ]
 
 const PRICING = [
-  { emoji: '🎨', name: 'Image (FLUX)', tokens: 1, x402: '$0.01' },
-  { emoji: '🎙️', name: 'Text-to-Speech (FR/EN)', tokens: 1, x402: '$0.005' },
-  { emoji: '🎵', name: 'Music (HeartMuLa / MiniMax 2.5)', tokens: 15, x402: '$0.35' },
-  { emoji: '🧊', name: '3D Model (no texture)', tokens: 25, x402: '$0.50' },
-  { emoji: '🎨', name: '3D Model (with texture)', tokens: 35, x402: '$0.75' },
-  { emoji: '🎬', name: 'Video 5s (Seedance 1.5)', tokens: 25, x402: '$0.50' },
-  { emoji: '🎬', name: 'Video 10s (Seedance 1.5)', tokens: 50, x402: '$1.00' },
+  { emoji: '🎨', name: 'Image (FLUX)', usd: '$0.01' },
+  { emoji: '🎙️', name: 'Text-to-Speech (FR/EN)', usd: '$0.005' },
+  { emoji: '🎵', name: 'Music (HeartMuLa / MiniMax 2.5)', usd: '$0.35' },
+  { emoji: '🧊', name: '3D Model (no texture)', usd: '$0.50' },
+  { emoji: '🎨', name: '3D Model (with texture)', usd: '$0.75' },
+  { emoji: '🎬', name: 'Video 5s (Seedance 1.5)', usd: '$0.50' },
+  { emoji: '🎬', name: 'Video 10s (Seedance 1.5)', usd: '$1.00' },
 ]
 
 const CASPER_CONFIG = {
@@ -31,6 +36,7 @@ export default function BuyCredits({ wallet, balance, provider, onPurchaseComple
   const [success, setSuccess] = useState(false)
   const [txHash, setTxHash] = useState('')
   const [showPricing, setShowPricing] = useState(false)
+  const [amountCspr, setAmountCspr] = useState(null)
 
   const handlePayWithWallet = async () => {
     if (!wallet) {
@@ -53,17 +59,48 @@ export default function BuyCredits({ wallet, balance, provider, onPurchaseComple
     setSuccess(false)
 
     try {
-      console.log('🚀 Initiating payment:', selected.cspr, 'CSPR')
+      console.log('🚀 Step 1: Fetching payment requirements for', selected.pack, 'pack...')
 
-      const amountMotes = (selected.cspr * 1_000_000_000).toString()
-      console.log('✅ Using existing provider')
+      // Step 1: Get payment requirements from backend (HTTP 402)
+      const requirementsResponse = await fetch(
+        `${import.meta.env.VITE_API_URL}/api/v1/agent/buy-credits?pack=${selected.pack}`,
+        { method: 'GET' }
+      )
+
+      if (requirementsResponse.status !== 402) {
+        throw new Error(`Expected HTTP 402, got ${requirementsResponse.status}`)
+      }
+
+      // Extract PAYMENT-REQUIRED header (base64 encoded JSON)
+      const paymentRequiredHeader = requirementsResponse.headers.get('PAYMENT-REQUIRED')
+      if (!paymentRequiredHeader) {
+        throw new Error('Missing PAYMENT-REQUIRED header')
+      }
+
+      let requirements
+      try {
+        const decoded = atob(paymentRequiredHeader)
+        requirements = JSON.parse(decoded)
+      } catch (e) {
+        throw new Error('Failed to decode PAYMENT-REQUIRED header: ' + e.message)
+      }
+
+      console.log('✅ Payment requirements received:', requirements)
+
+      // Extract amount in motes from x402 requirements
+      const amountMotes = requirements.accepts[0].amount
+      const amountCsprValue = parseInt(amountMotes) / 1_000_000_000
+      setAmountCspr(amountCsprValue)
+
+      console.log('✅ Wallet provider OK')
 
       const isConnected = await provider.isConnected()
       if (!isConnected) {
         throw new Error('Wallet not connected. Please reconnect.')
       }
 
-      console.log('✅ Wallet connected, creating deploy...')
+      console.log('✅ Creating Casper deploy...')
+      console.log('   Amount:', amountMotes, 'motes (', amountCsprValue.toFixed(2), 'CSPR)')
 
       const senderPublicKey = CLPublicKey.fromHex(wallet)
       const receiverPublicKey = CLPublicKey.fromHex(CASPER_CONFIG.receiverWallet)
@@ -75,6 +112,7 @@ export default function BuyCredits({ wallet, balance, provider, onPurchaseComple
         1800000
       )
 
+      // Use x402 transfer ID prefix if available
       const transferId = Date.now()
       const transferArgs = DeployUtil.ExecutableDeployItem.newTransfer(
         amountMotes,
@@ -117,42 +155,33 @@ export default function BuyCredits({ wallet, balance, provider, onPurchaseComple
         }
       ]
 
-      console.log('📡 Sending deploy to backend (Step 1)...')
+      console.log('📡 Step 2: Submitting signed deploy to x402 endpoint...')
       setPaying(false)
       setVerifying(true)
 
-      const sendResponse = await fetch(`${import.meta.env.VITE_API_URL}/api/casper/send-deploy`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ deployJson })
-      })
-
-      if (!sendResponse.ok) {
-        const errorData = await sendResponse.json()
-        throw new Error(errorData.detail || 'Failed to send deploy')
+      // Create x402 PAYMENT-SIGNATURE (base64 encoded JSON)
+      const paymentSignature = {
+        deployJson: deployJson.deploy,
+        wallet: wallet.toLowerCase()
       }
+      const signatureB64 = btoa(JSON.stringify(paymentSignature))
 
-      const sendData = await sendResponse.json()
-      const confirmedHash = sendData.deployHash
-
-      console.log('✅ Deploy sent to blockchain:', confirmedHash)
-      console.log('🔐 Verifying payment on blockchain (Step 2)...')
-
-      const verifyResponse = await fetch(`${import.meta.env.VITE_API_URL}/api/payment/verify`, {
+      // Step 2: POST to x402 endpoint with PAYMENT-SIGNATURE header
+      const submitResponse = await fetch(`${import.meta.env.VITE_API_URL}/api/v1/agent/buy-credits`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          wallet,
-          deployHash: confirmedHash,
-          amount: selected.cspr,
-          tokens: selected.tokens
-        })
+        headers: {
+          'Content-Type': 'application/json',
+          'PAYMENT-SIGNATURE': signatureB64
+        }
       })
 
-      const verifyData = await verifyResponse.json()
+      const submitData = await submitResponse.json()
+      const confirmedHash = submitData.deployHash
 
-      if (verifyResponse.ok && verifyData.success) {
-        console.log('✅ Payment verified and tokens credited!')
+      console.log('✅ Deploy sent to mainnet:', confirmedHash)
+
+      if (submitResponse.ok && submitData.success) {
+        console.log('✅ Payment settled! Credits added.')
         setSuccess(true)
         setVerifying(false)
 
@@ -162,32 +191,30 @@ export default function BuyCredits({ wallet, balance, provider, onPurchaseComple
           setTxHash('')
           setSuccess(false)
         }, 3000)
-      } else if (verifyData.pending) {
-        console.warn('⏳ Payment still pending - starting auto-verification')
+      } else if (submitResponse.status === 202 || submitData.pending) {
+        console.warn('⏳ Mainnet confirmation pending - waiting for settlement...')
 
         let attempts = 0
-        const maxAttempts = 20
+        const maxAttempts = 60  // 10 minutes with 10s polls
 
         const pollInterval = setInterval(async () => {
           attempts++
-          console.log(`🔄 Auto-verification attempt ${attempts}/${maxAttempts}...`)
+          console.log(`🔄 Checking mainnet settlement (attempt ${attempts}/${maxAttempts})...`)
 
           try {
-            const retryResponse = await fetch(`${import.meta.env.VITE_API_URL}/api/payment/verify`, {
+            // Poll the same endpoint - it will return 202 until settled
+            const retryResponse = await fetch(`${import.meta.env.VITE_API_URL}/api/v1/agent/buy-credits`, {
               method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                wallet,
-                deployHash: confirmedHash,
-                amount: selected.cspr,
-                tokens: selected.tokens
-              })
+              headers: {
+                'Content-Type': 'application/json',
+                'PAYMENT-SIGNATURE': signatureB64
+              }
             })
 
             const retryData = await retryResponse.json()
 
             if (retryResponse.ok && retryData.success) {
-              console.log('✅ AUTO-VERIFIED! Tokens credited!')
+              console.log('✅ Mainnet settlement confirmed! Credits added.')
               clearInterval(pollInterval)
               setSuccess(true)
               setVerifying(false)
@@ -200,11 +227,11 @@ export default function BuyCredits({ wallet, balance, provider, onPurchaseComple
                 setSuccess(false)
               }, 3000)
             } else if (attempts >= maxAttempts) {
-              console.warn('❌ Auto-verification timeout after 3 minutes')
+              console.warn('❌ Mainnet confirmation timeout after 10 minutes')
               clearInterval(pollInterval)
               setVerifying(false)
               setError(
-                '⏳ Blockchain confirmation is taking longer than usual. Your payment has been sent successfully - please check your balance in 5-10 minutes. Refresh this page to see your updated balance.'
+                '⏳ Blockchain confirmation is taking longer than expected. Your payment has been submitted on mainnet. Please check your balance in a few minutes. If not credited, contact support with your transaction hash.'
               )
             }
           } catch (pollError) {
@@ -212,16 +239,16 @@ export default function BuyCredits({ wallet, balance, provider, onPurchaseComple
             if (attempts >= maxAttempts) {
               clearInterval(pollInterval)
               setVerifying(false)
-              setError('Unable to verify payment. Please check your balance in a few minutes.')
+              setError('Unable to verify mainnet settlement. Please check the transaction on CSPR.live.')
             }
           }
         }, 10000)
 
         setError(
-          '⏳ Waiting for blockchain confirmation... Checking automatically every 10 seconds. Please wait, do not close this page.'
+          '⏳ Waiting for mainnet settlement... Checking automatically every 10 seconds. Please wait, do not close this page.'
         )
       } else {
-        throw new Error(verifyData.error || 'Payment verification failed')
+        throw new Error(submitData.detail || submitData.error || 'Payment submission failed')
       }
     } catch (err) {
       console.error('❌ Payment error:', err)
@@ -245,27 +272,27 @@ export default function BuyCredits({ wallet, balance, provider, onPurchaseComple
           Pay with Casper Wallet - Instant & Secure
         </p>
 
-        <div className="flex justify-center mb-12">
+        <div className="grid grid-cols-1 md:grid-cols-5 gap-4 mb-12">
           {PACKAGES.map((pkg, i) => (
             <div
               key={i}
               onClick={() => setSelected(pkg)}
-              className={`cursor-pointer p-8 rounded-2xl border-2 transition-all transform hover:scale-105 max-w-sm ${
-                selected?.name === pkg.name
+              className={`cursor-pointer p-6 rounded-2xl border-2 transition-all transform hover:scale-105 ${
+                selected?.pack === pkg.pack
                   ? 'glass border-green-400 shadow-2xl shadow-green-500/50 scale-105'
                   : 'glass border-green-500/30 hover:border-green-400/50'
               }`}
             >
               {pkg.popular && (
-                <div className="text-green-400 text-sm font-bold mb-3 flex items-center gap-2 animate-blink">
-                  ✨ POPULAR CHOICE
+                <div className="text-green-400 text-xs font-bold mb-3 flex items-center gap-1 animate-pulse">
+                  ✨ POPULAR
                 </div>
               )}
-              <h3 className="text-green-300 font-bold text-3xl mb-4">{pkg.name}</h3>
-              <p className="text-green-400 text-6xl font-bold mb-2">{pkg.tokens}</p>
-              <p className="text-green-300/60 text-lg mb-6">tokens</p>
-              <div className="border-t border-green-500/30 pt-6">
-                <p className="text-green-400 font-bold text-4xl">{pkg.cspr} CSPR</p>
+              <h3 className="text-green-300 font-bold text-xl mb-3">{pkg.name}</h3>
+              <p className="text-green-400 text-4xl font-bold mb-1">${pkg.usd.toFixed(2)}</p>
+              <p className="text-green-300/60 text-sm mb-4">USD credits</p>
+              <div className="border-t border-green-500/30 pt-3">
+                <p className="text-green-400 font-semibold text-sm">{pkg.pack}</p>
               </div>
             </div>
           ))}
@@ -278,7 +305,7 @@ export default function BuyCredits({ wallet, balance, provider, onPurchaseComple
             className="w-full flex items-center justify-between p-6 hover:bg-green-500/10 transition"
           >
             <span className="text-green-400 font-bold text-lg md:text-xl">
-              💎 What can I generate with my tokens?
+              💎 Pricing by Feature (USD Credits)
             </span>
             <ChevronDown
               className={`w-6 h-6 text-green-400 transition-transform duration-300 ${
@@ -293,10 +320,7 @@ export default function BuyCredits({ wallet, balance, provider, onPurchaseComple
                 <thead>
                   <tr className="border-b border-green-500/30">
                     <th className="py-3 text-green-300/70 font-semibold text-sm">Feature</th>
-                    <th className="py-3 text-green-300/70 font-semibold text-sm text-right">Tokens</th>
-                    <th className="py-3 text-green-300/70 font-semibold text-sm text-right hidden sm:table-cell">
-                      Agent API (x402)
-                    </th>
+                    <th className="py-3 text-green-300/70 font-semibold text-sm text-right">Cost (USD)</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -309,10 +333,7 @@ export default function BuyCredits({ wallet, balance, provider, onPurchaseComple
                         {item.emoji} {item.name}
                       </td>
                       <td className="py-3 text-green-400 font-bold text-right text-sm md:text-base">
-                        {item.tokens}
-                      </td>
-                      <td className="py-3 text-green-300/70 text-right text-sm hidden sm:table-cell">
-                        {item.x402}
+                        {item.usd}
                       </td>
                     </tr>
                   ))}
@@ -332,7 +353,7 @@ export default function BuyCredits({ wallet, balance, provider, onPurchaseComple
         {selected && (
           <div className="glass p-8 rounded-2xl border border-green-500/30 shadow-2xl shadow-green-500/20">
             <h2 className="text-3xl font-bold text-green-400 mb-6">
-              Complete Payment: {selected.name}
+              Buy {selected.name} Credits — ${selected.usd.toFixed(2)} USD
             </h2>
 
             {!wallet ? (
@@ -352,12 +373,16 @@ export default function BuyCredits({ wallet, balance, provider, onPurchaseComple
               <>
                 <div className="mb-8 glass p-6 rounded-xl border border-green-500/30">
                   <div className="flex justify-between items-center mb-4">
-                    <span className="text-green-300/80 text-lg">Amount to pay:</span>
-                    <span className="text-4xl font-bold text-green-400">{selected.cspr} CSPR</span>
+                    <span className="text-green-300/80 text-lg">Package:</span>
+                    <span className="text-2xl font-bold text-green-400">{selected.name}</span>
                   </div>
                   <div className="flex justify-between items-center mb-4">
-                    <span className="text-green-300/80 text-lg">You will receive:</span>
-                    <span className="text-3xl font-bold text-green-400">{selected.tokens} tokens</span>
+                    <span className="text-green-300/80 text-lg">Amount in USD:</span>
+                    <span className="text-3xl font-bold text-green-400">${selected.usd.toFixed(2)}</span>
+                  </div>
+                  <div className="flex justify-between items-center mb-4">
+                    <span className="text-green-300/80 text-lg">Amount in CSPR:</span>
+                    <span className="text-2xl font-bold text-green-300">{amountCspr ? (amountCspr / 1_000_000_000).toFixed(2) : '—'} CSPR</span>
                   </div>
                   <div className="flex justify-between items-center">
                     <span className="text-green-300/80">Your wallet:</span>
@@ -365,6 +390,7 @@ export default function BuyCredits({ wallet, balance, provider, onPurchaseComple
                       {wallet.slice(0, 12)}...{wallet.slice(-8)}
                     </span>
                   </div>
+                  <p className="text-green-300/50 text-xs mt-4">💡 CSPR amount is calculated dynamically based on current market rate</p>
                 </div>
 
                 {error && (
@@ -383,7 +409,7 @@ export default function BuyCredits({ wallet, balance, provider, onPurchaseComple
                     <div>
                       <p className="text-green-300 font-bold text-lg">Payment Successful! 🎉</p>
                       <p className="text-green-200 text-sm mt-1">
-                        ✅ {selected.tokens} tokens have been credited to your account
+                        ✅ ${selected.usd.toFixed(2)} USD credits have been added to your account
                       </p>
                     </div>
                   </div>
@@ -415,12 +441,12 @@ export default function BuyCredits({ wallet, balance, provider, onPurchaseComple
                   {paying ? (
                     <>
                       <Loader2 className="w-6 h-6 animate-spin" />
-                      <span>Waiting for wallet approval...</span>
+                      <span>Preparing x402 payment...</span>
                     </>
                   ) : verifying ? (
                     <>
                       <Loader2 className="w-6 h-6 animate-spin" />
-                      <span>Verifying payment on blockchain...</span>
+                      <span>Waiting for mainnet settlement...</span>
                     </>
                   ) : success ? (
                     <>
@@ -430,23 +456,23 @@ export default function BuyCredits({ wallet, balance, provider, onPurchaseComple
                   ) : (
                     <>
                       <Wallet className="w-6 h-6" />
-                      <span>Pay {selected.cspr} CSPR with Casper Wallet</span>
+                      <span>Pay with Casper Wallet (mainnet)</span>
                     </>
                   )}
                 </button>
 
                 <div className="p-4 glass border border-green-500/30 rounded-xl">
                   <p className="text-green-300 text-sm leading-relaxed">
-                    💡 <strong>How it works:</strong> Click the button above to sign the
-                    transaction with your Casper Wallet. We'll verify the payment on the
-                    blockchain and credit your tokens automatically!
+                    💡 <strong>How it works (x402):</strong> Click the button to sign with Casper Wallet.
+                    Your payment will be submitted to Casper mainnet. Credits are added automatically
+                    after mainnet settlement (usually 30 seconds - 2 minutes).
                   </p>
                 </div>
 
                 <div className="mt-6 text-center">
                   <p className="text-green-300/60 text-sm">
                     Need help?{' '}
-                    <a
+                    <aa
                       href="https://cspr.live/"
                       target="_blank"
                       rel="noopener noreferrer"
@@ -463,7 +489,8 @@ export default function BuyCredits({ wallet, balance, provider, onPurchaseComple
 
         <div className="mt-8 text-center">
           <p className="text-green-300/50 text-sm">
-            💡 Your tokens will be credited after blockchain confirmation.
+            � All transactions are on <strong>Casper Mainnet</strong> via x402 protocol.
+            Credits appear after mainnet settlement confirmation.
           </p>
         </div>
       </div>
