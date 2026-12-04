@@ -192,3 +192,220 @@ def get_wallet_by_telegram_id_pg(telegram_user_id: int) -> str:
         print(f"⚠️ Failed to get wallet from PostgreSQL: {e}")
         return ""
 
+
+# ============================================================
+# USD CREDITS FUNCTIONS (NEW SYSTEM)
+# ============================================================
+
+def get_credits_usd_pg(telegram_user_id: int) -> dict:
+    """
+    Get USD credits balance for a Telegram user.
+    Returns dict: {credits_usd: float, tokens: int, total_usd_equivalent: float}
+    """
+    if not DATABASE_URL:
+        return {"credits_usd": 0.0, "tokens": 0, "total_usd_equivalent": 0.0}
+    
+    try:
+        with get_pg_connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute("""
+                    SELECT COALESCE(credits_usd, 0.0), COALESCE(tokens, 0)
+                    FROM users 
+                    WHERE telegram_user_id = %s
+                    LIMIT 1
+                """, (telegram_user_id,))
+                result = cur.fetchone()
+                
+                if result:
+                    credits_usd, tokens = result
+                    # Convert tokens to USD at 1 token = $0.01
+                    tokens_usd_equivalent = tokens * 0.01
+                    total_usd = credits_usd + tokens_usd_equivalent
+                    return {
+                        "credits_usd": float(credits_usd),
+                        "tokens": int(tokens),
+                        "total_usd_equivalent": float(total_usd)
+                    }
+                else:
+                    return {"credits_usd": 0.0, "tokens": 0, "total_usd_equivalent": 0.0}
+    except Exception as e:
+        print(f"⚠️ Failed to get USD credits from PostgreSQL: {e}")
+        return {"credits_usd": 0.0, "tokens": 0, "total_usd_equivalent": 0.0}
+
+
+def consume_credits_usd_pg(telegram_user_id: int, amount_usd: float, admin_username: str = "") -> dict:
+    """
+    Consume USD credits from user balance. Implements priority:
+    1. Deduct from credits_usd first
+    2. Fall back to tokens (1 token = $0.01)
+    
+    Admin users (by telegram_username match) always pass without consuming.
+    
+    Returns dict: {
+        success: bool,
+        message: str,
+        credits_usd_remaining: float,
+        tokens_remaining: int,
+        cost_breakdown: {usd_consumed: float, tokens_consumed: int}
+    }
+    """
+    if not DATABASE_URL:
+        return {
+            "success": False,
+            "message": "Database not configured",
+            "credits_usd_remaining": 0.0,
+            "tokens_remaining": 0,
+            "cost_breakdown": {"usd_consumed": 0.0, "tokens_consumed": 0}
+        }
+    
+    try:
+        with get_pg_connection() as conn:
+            with conn.cursor() as cur:
+                # Check if user is admin
+                if admin_username:
+                    clean_admin = admin_username.lstrip("@").lower()
+                    cur.execute(
+                        "SELECT telegram_username FROM users WHERE telegram_user_id = %s",
+                        (telegram_user_id,)
+                    )
+                    result = cur.fetchone()
+                    if result and result[0] and result[0].lower() == clean_admin:
+                        print(f"👑 Admin @{clean_admin} bypass USD credit check")
+                        return {
+                            "success": True,
+                            "message": "Admin bypass",
+                            "credits_usd_remaining": 0.0,
+                            "tokens_remaining": 0,
+                            "cost_breakdown": {"usd_consumed": 0.0, "tokens_consumed": 0}
+                        }
+                
+                # Get current balance
+                cur.execute(
+                    "SELECT COALESCE(credits_usd, 0.0), COALESCE(tokens, 0) FROM users WHERE telegram_user_id = %s",
+                    (telegram_user_id,)
+                )
+                result = cur.fetchone()
+                
+                if not result:
+                    return {
+                        "success": False,
+                        "message": "User not found",
+                        "credits_usd_remaining": 0.0,
+                        "tokens_remaining": 0,
+                        "cost_breakdown": {"usd_consumed": 0.0, "tokens_consumed": 0}
+                    }
+                
+                credits_usd, tokens = result
+                usd_consumed = 0.0
+                tokens_consumed = 0
+                
+                # Priority 1: Deduct from credits_usd
+                if credits_usd >= amount_usd:
+                    cur.execute(
+                        "UPDATE users SET credits_usd = credits_usd - %s WHERE telegram_user_id = %s",
+                        (amount_usd, telegram_user_id)
+                    )
+                    usd_consumed = amount_usd
+                    remaining_cost = 0.0
+                else:
+                    # Deduct all USD credits
+                    if credits_usd > 0:
+                        cur.execute(
+                            "UPDATE users SET credits_usd = 0 WHERE telegram_user_id = %s",
+                            (telegram_user_id,)
+                        )
+                        usd_consumed = credits_usd
+                    
+                    # Priority 2: Fall back to tokens (1 token = $0.01)
+                    remaining_cost = amount_usd - usd_consumed
+                    tokens_needed = int(remaining_cost / 0.01)  # Round up implicitly
+                    
+                    if tokens >= tokens_needed:
+                        cur.execute(
+                            "UPDATE users SET tokens = tokens - %s WHERE telegram_user_id = %s",
+                            (tokens_needed, telegram_user_id)
+                        )
+                        tokens_consumed = tokens_needed
+                        remaining_cost = 0.0
+                    else:
+                        # Insufficient balance
+                        conn.commit()
+                        return {
+                            "success": False,
+                            "message": f"Insufficient balance: need ${amount_usd:.2f}, have ${(credits_usd + tokens*0.01):.2f}",
+                            "credits_usd_remaining": float(credits_usd),
+                            "tokens_remaining": int(tokens),
+                            "cost_breakdown": {"usd_consumed": 0.0, "tokens_consumed": 0}
+                        }
+                
+                conn.commit()
+                
+                # Get updated balance
+                cur.execute(
+                    "SELECT COALESCE(credits_usd, 0.0), COALESCE(tokens, 0) FROM users WHERE telegram_user_id = %s",
+                    (telegram_user_id,)
+                )
+                updated = cur.fetchone()
+                updated_usd, updated_tokens = updated if updated else (0.0, 0)
+                
+                print(f"✅ Consumed ${usd_consumed:.2f} USD + {tokens_consumed} tokens from user {telegram_user_id}")
+                
+                return {
+                    "success": True,
+                    "message": "Credit consumed",
+                    "credits_usd_remaining": float(updated_usd),
+                    "tokens_remaining": int(updated_tokens),
+                    "cost_breakdown": {"usd_consumed": usd_consumed, "tokens_consumed": tokens_consumed}
+                }
+    
+    except Exception as e:
+        print(f"⚠️ Failed to consume USD credits from PostgreSQL: {e}")
+        return {
+            "success": False,
+            "message": str(e),
+            "credits_usd_remaining": 0.0,
+            "tokens_remaining": 0,
+            "cost_breakdown": {"usd_consumed": 0.0, "tokens_consumed": 0}
+        }
+
+
+def add_credits_usd_pg(telegram_user_id: int, amount_usd: float) -> float:
+    """
+    Add USD credits to user balance. Returns new balance in USD.
+    If user doesn't exist, creates placeholder row.
+    """
+    if not DATABASE_URL:
+        return 0.0
+    
+    try:
+        with get_pg_connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute("""
+                    UPDATE users 
+                    SET credits_usd = COALESCE(credits_usd, 0.0) + %s, updated_at = NOW()
+                    WHERE telegram_user_id = %s
+                    RETURNING credits_usd
+                """, (amount_usd, telegram_user_id))
+                result = cur.fetchone()
+                
+                if result is None:
+                    # No wallet-linked row yet — store on placeholder row
+                    placeholder_wallet = f"telegram:{telegram_user_id}"
+                    cur.execute("""
+                        INSERT INTO users (wallet_address, credits_usd, telegram_user_id, telegram_verified)
+                        VALUES (%s, %s, %s, FALSE)
+                        ON CONFLICT (wallet_address)
+                        DO UPDATE SET credits_usd = COALESCE(users.credits_usd, 0.0) + EXCLUDED.credits_usd, updated_at = NOW()
+                        RETURNING credits_usd
+                    """, (placeholder_wallet, amount_usd, telegram_user_id))
+                    result = cur.fetchone()
+                    print(f"🆕 No linked wallet for {telegram_user_id}, stored USD credits on placeholder row")
+                
+                conn.commit()
+                new_balance = float(result[0]) if result else 0.0
+                print(f"✅ Added ${amount_usd:.2f} USD credits to user {telegram_user_id}, new balance: ${new_balance:.2f}")
+                return new_balance
+    
+    except Exception as e:
+        print(f"⚠️ Failed to add USD credits to PostgreSQL: {e}")
+        return 0.0

@@ -22,7 +22,10 @@ try:
         get_user_id_by_username_pg,
         get_tokens_pg,
         consume_tokens_pg,
-        add_tokens_pg
+        add_tokens_pg,
+        get_credits_usd_pg,
+        consume_credits_usd_pg,
+        add_credits_usd_pg
     )
     print("✅ shared_db.py imported successfully")
 except ImportError as e:
@@ -33,6 +36,9 @@ except ImportError as e:
     get_tokens_pg = lambda *args: 0
     consume_tokens_pg = lambda *args: False
     add_tokens_pg = lambda *args: 0
+    get_credits_usd_pg = lambda *args: {"credits_usd": 0.0, "tokens": 0, "total_usd_equivalent": 0.0}
+    consume_credits_usd_pg = lambda *args, **kwargs: {"success": False, "message": "DB error"}
+    add_credits_usd_pg = lambda *args: 0.0
 
 # Import crypto news search functions
 try:
@@ -136,6 +142,17 @@ ADMIN_USERNAME    = os.getenv("ADMIN_USERNAME", "djaf77").lstrip("@").lower()
 USE_POSTGRES = bool(DATABASE_URL)  # Use PostgreSQL if configured, else SQLite
 print(f"🔧 USE_POSTGRES: {USE_POSTGRES}")
 print(f"🔧 DATABASE_URL configured: {'Yes' if DATABASE_URL else 'No (using SQLite)'}")
+
+# ─── USD Pricing for bot commands (from pricing_usd.py) ────────────────────
+BOT_GENERATION_PRICES_USD = {
+    "image": 0.01,
+    "music": 0.35,
+    "3d_no_texture": 0.50,
+    "3d_with_texture": 0.75,
+    "video_5s": 0.50,
+    "video_10s": 1.00,
+    "tts": 0.005,
+}
 
 # ─── Mémoire de conversation ─────────────────────────────────────────────────
 _conv_history: dict[int, list] = {}  # user_id → derniers messages
@@ -301,6 +318,66 @@ def consume_tokens(user_id: int, amount: int, username: str = "") -> bool:
     _db.execute("UPDATE users SET tokens=tokens-? WHERE user_id=?", (amount, user_id))
     _db.commit()
     return True
+
+# ─── USD CREDITS SYSTEM (NEW) ────────────────────────────────────────────────
+
+def get_credits_usd(user_id: int) -> dict:
+    """Get USD credits balance.  Uses PostgreSQL if configured.
+    
+    Returns dict: {credits_usd: float, tokens: int, total_usd_equivalent: float}
+    """
+    if USE_POSTGRES:
+        return get_credits_usd_pg(user_id)
+    # SQLite fallback: not implemented for now
+    return {"credits_usd": 0.0, "tokens": get_tokens(user_id), "total_usd_equivalent": get_tokens(user_id) * 0.01}
+
+def consume_credits_usd(user_id: int, amount_usd: float, username: str = "") -> dict:
+    """
+    Consume USD credits from user balance.
+    Priority: USD credits first, then tokens (1 token = $0.01)
+    
+    Returns dict: {success: bool, message: str, credits_usd_remaining, tokens_remaining, cost_breakdown}
+    """
+    if USE_POSTGRES:
+        is_admin_user = bool(username and username.lstrip("@").lower() == ADMIN_USERNAME)
+        return consume_credits_usd_pg(user_id, amount_usd, ADMIN_USERNAME if is_admin_user else "")
+    
+    # SQLite fallback: use old token system (1 token = $0.01)
+    if username and username.lstrip("@").lower() == ADMIN_USERNAME:
+        return {
+            "success": True,
+            "message": "Admin bypass",
+            "credits_usd_remaining": 0.0,
+            "tokens_remaining": get_tokens(user_id),
+            "cost_breakdown": {"usd_consumed": 0.0, "tokens_consumed": 0}
+        }
+    
+    tokens_needed = int(amount_usd / 0.01)
+    if get_tokens(user_id) < tokens_needed:
+        return {
+            "success": False,
+            "message": f"Insufficient balance: need ${amount_usd:.2f}, have ${get_tokens(user_id) * 0.01:.2f}",
+            "credits_usd_remaining": 0.0,
+            "tokens_remaining": get_tokens(user_id),
+            "cost_breakdown": {"usd_consumed": 0.0, "tokens_consumed": 0}
+        }
+    
+    consume_tokens(user_id, tokens_needed)
+    return {
+        "success": True,
+        "message": "Credit consumed",
+        "credits_usd_remaining": 0.0,
+        "tokens_remaining": get_tokens(user_id),
+        "cost_breakdown": {"usd_consumed": amount_usd, "tokens_consumed": tokens_needed}
+    }
+
+def add_credits_usd(user_id: int, amount_usd: float) -> float:
+    """Add USD credits to user balance. Returns new balance in USD."""
+    if USE_POSTGRES:
+        return add_credits_usd_pg(user_id, amount_usd)
+    # SQLite fallback: not fully implemented, just add tokens
+    tokens_to_add = int(amount_usd / 0.01)
+    return add_tokens(user_id, tokens_to_add) * 0.01
 
 def is_admin(user) -> bool:
     return bool(user.username and user.username.lstrip("@").lower() == ADMIN_USERNAME)
@@ -1358,14 +1435,23 @@ async def cmd_image(update: Update, context) -> None:
     if not prompt:
         await update.message.reply_text("❌ Use: `/image your prompt`", parse_mode=ParseMode.MARKDOWN)
         return
+    
     uid = update.effective_user.id
-    if not consume_tokens(uid, 1, update.effective_user.username or ""):
-        bal = get_tokens(uid)
+    cost_usd = BOT_GENERATION_PRICES_USD["image"]
+    
+    # Try to consume USD credits (priority: USD first, then tokens)
+    consumption_result = consume_credits_usd(uid, cost_usd, update.effective_user.username or "")
+    
+    if not consumption_result["success"]:
+        # Insufficient balance
+        balance = get_credits_usd(uid)
         await update.message.reply_text(
-            f"❌ *Insufficient tokens* — Balance: `{bal}` token(s)\n💰 Use `/topup` to buy more.",
+            f"❌ *Insufficient credits* — Balance: `${balance['total_usd_equivalent']:.2f}` USD\n"
+            f"💰 Use `/topup` to buy more credits.",
             parse_mode=ParseMode.MARKDOWN,
         )
         return
+    
     msg = await update.message.reply_text("⏳ Generation in progress…")
     try:
         url = await asyncio.get_event_loop().run_in_executor(None, wavespeed.generate_image, prompt)
@@ -1386,10 +1472,10 @@ async def cmd_image(update: Update, context) -> None:
         logger.info("Image %s: %s", update.effective_user.id, url)
     except Exception as e:
         logger.error("Image generation error: %s", e)
-        # Refund the token on failure (add_tokens routes to PG or SQLite)
+        # Refund the USD credits on failure
         try:
-            add_tokens(uid, 1)
-            refund_note = "\n💰 Your 1 token has been refunded."
+            add_credits_usd(uid, cost_usd)
+            refund_note = f"\n💰 Your ${cost_usd:.2f} USD credit has been refunded."
         except Exception as refund_err:
             logger.error("Image refund failed: %s", refund_err)
             refund_note = "\n⚠️ Refund failed — contact admin."
