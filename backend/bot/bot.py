@@ -460,8 +460,8 @@ S_QUALITY, S_STYLE, S_VOICE, S_DESC, S_CHOICE, S_LYRICS_CHOICE, S_OWN, S_PREVIEW
 
 def _kb_quality():
     return InlineKeyboardMarkup([
-        [InlineKeyboardButton("� HeartMuLa — 15 tokens", callback_data="ms_quality:hm")],
-        [InlineKeyboardButton("💎 MiniMax 2.5 — 15 tokens", callback_data="ms_quality:hd")],
+        [InlineKeyboardButton("� HeartMuLa — $0.35 USD", callback_data="ms_quality:hm")],
+        [InlineKeyboardButton("💎 MiniMax 2.5 — $0.35 USD", callback_data="ms_quality:hd")],
         [InlineKeyboardButton("❌ Cancel", callback_data="ms_cancel")],
     ])
 
@@ -1201,8 +1201,8 @@ async def cmd_music(update: Update, context) -> int:
     context.user_data.clear()
     await update.message.reply_text(
         "� *Step 1/4 — Choose your model:*\n\n"
-        "🎙 *HeartMuLa* — Great quality/price ratio · 15 tokens\n"
-        "💎 *MiniMax 2.5* — High fidelity, humanized voices · 15 tokens",
+        "🎙 *HeartMuLa* — Great quality/price ratio · $0.35 USD\n"
+        "💎 *MiniMax 2.5* — High fidelity, humanized voices · $0.35 USD",
         reply_markup=_kb_quality(),
         parse_mode=ParseMode.MARKDOWN,
     )
@@ -1217,7 +1217,7 @@ async def on_quality_choice(update: Update, context) -> int:
     model_name = "HeartMuLa" if quality == "hm" else "MiniMax 2.5 HD"
     tokens_needed = 15  # flat price, both engines
     await q.edit_message_text(
-        f"✅ *{model_name}* selected ({tokens_needed} tokens)\n\n"
+        f"✅ *{model_name}* selected (${cost_usd:.2f} USD)\n\n"
         "🥁 *Step 2/4 — Pick a genre* — or *type your own beat*:\n"
         "_(ex: dark trap, egyptian flute, 90 bpm, female vocals)_",
         reply_markup=_kb_styles(),
@@ -1547,15 +1547,15 @@ async def on_3d_image(update: Update, context) -> int:
     
     # Show quality menu
     keyboard = InlineKeyboardMarkup([
-        [InlineKeyboardButton("⚡ Without texture (25 tokens)", callback_data="3dq:notex")],
-        [InlineKeyboardButton("🎨 With texture (35 tokens)", callback_data="3dq:tex")],
+        [InlineKeyboardButton("⚡ Without texture ($0.50 USD)", callback_data="3dq:notex")],
+        [InlineKeyboardButton("🎨 With texture ($0.75 USD)", callback_data="3dq:tex")],
         [InlineKeyboardButton("❌ Cancel", callback_data="3dq:cancel")],
     ])
     await update.message.reply_text(
         "🎨 *Choose 3D model quality:*\n\n"
-        "⚡ *Without texture* — 25 tokens (~2 min)\n"
+        "⚡ *Without texture* — $0.50 USD (~2 min)\n"
         "   └ Pure geometry, monochrome\n\n"
-        "🎨 *With texture* — 35 tokens (~5 min)\n"
+        "🎨 *With texture* — $0.75 USD (~5 min)\n"
         "   └ Full colors and textures",
         reply_markup=keyboard,
         parse_mode=ParseMode.MARKDOWN,
