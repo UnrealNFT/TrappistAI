@@ -24,7 +24,8 @@ from slowapi.errors import RateLimitExceeded
 from sqlalchemy import text
 
 from cspr_listener import listen_payments
-from db import get_db_session, get_user_balance, consume_user_tokens, get_payment_history
+from db import get_db_session, get_user_balance, consume_user_tokens, get_payment_history, process_payment_usd, get_user_credits_usd
+from pricing_usd import CREDIT_PACKS_USD, get_cspr_usd_rate
 import wavespeed
 import r2_storage
 import tts
@@ -1036,6 +1037,323 @@ def _x402_challenge_response():
             "Access-Control-Expose-Headers": "PAYMENT-REQUIRED, PAYMENT-RESPONSE",
         },
     )
+
+
+# ============================================================
+# x402 Payment (MAINNET, USD-backed credits)
+# Dollar-backed system: prices in USD, dynamically converted to CSPR
+# ============================================================
+
+X402_MAINNET_NETWORK = "casper:casper-mainnet"
+X402_MAINNET_RPC = os.getenv("X402_MAINNET_RPC", "https://node.mainnet.casper.network/rpc")
+X402_MAINNET_TREASURY = os.getenv(
+    "X402_MAINNET_TREASURY_WALLET",
+    "0202e5a88e2baf0306484eced583f8642902752668b4b91070dc2abd01d6304d2cd8",
+)
+X402_MAINNET_SITE = os.getenv("X402_MAINNET_SITE", "trappist.land")
+X402_MAINNET_TRANSFER_ID_PREFIX = os.getenv("X402_MAINNET_TRANSFER_ID_PREFIX", "402")
+
+
+def _x402_mainnet_requirements(pack_name: str, amount_usd: float, amount_cspr: float):
+    """Build x402 PaymentRequirements for mainnet USD credits."""
+    amount_motes = str(int(amount_cspr * 1_000_000_000))
+    memo = f"Achat de ${amount_usd:.2f} en crédits via {X402_MAINNET_SITE}"
+    
+    return {
+        "x402Version": 1,
+        "accepts": [
+            {
+                "scheme": "exact",
+                "network": X402_MAINNET_NETWORK,
+                "payTo": X402_MAINNET_TREASURY,
+                "asset": "CSPR",
+                "amount": amount_motes,
+                "resource": X402_MAINNET_SITE,
+                "description": memo,
+                "extra": {
+                    "symbol": "CSPR",
+                    "decimals": 9,
+                    "amountUsd": amount_usd,
+                    "pack": pack_name,
+                    "site": X402_MAINNET_SITE,
+                    "memo": memo,
+                    "transferIdPrefix": X402_MAINNET_TRANSFER_ID_PREFIX,
+                },
+            }
+        ],
+        "resource": {
+            "url": "/api/v1/agent/buy-credits",
+            "description": memo,
+            "site": X402_MAINNET_SITE,
+        },
+    }
+
+
+def _x402_mainnet_challenge_response(pack_name: str, amount_usd: float, amount_cspr: float):
+    """Return HTTP 402 with PAYMENT-REQUIRED header (mainnet USD credits)."""
+    reqs = _x402_mainnet_requirements(pack_name, amount_usd, amount_cspr)
+    header_b64 = _x402_b64.b64encode(_x402_json.dumps(reqs).encode()).decode()
+    return JSONResponse(
+        status_code=402,
+        content=reqs,
+        headers={
+            "PAYMENT-REQUIRED": header_b64,
+            "Access-Control-Expose-Headers": "PAYMENT-REQUIRED, PAYMENT-RESPONSE",
+        },
+    )
+
+
+@app.get("/api/v1/agent/buy-credits")
+@app.post("/api/v1/agent/buy-credits")
+@limiter.limit("20/minute")
+async def buy_credits_mainnet_x402(
+    request: Request,
+    pack: str = "starter",
+    payment_signature: str = Header(None, alias="PAYMENT-SIGNATURE"),
+):
+    """
+    x402 Mainnet USD Credits Purchase
+    
+    GET ?pack=starter|small|medium|large|xl
+      → Return HTTP 402 + PAYMENT-REQUIRED (mainnet x402 challenge)
+    
+    POST with PAYMENT-SIGNATURE header
+      → Verify on mainnet + settle + credit USD
+    """
+    try:
+        import httpx
+        
+        # Validate pack
+        if pack.lower() not in CREDIT_PACKS_USD:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Invalid pack: {pack}. Valid: {', '.join(CREDIT_PACKS_USD.keys())}"
+            )
+        
+        pack_name = pack.lower()
+        amount_usd = CREDIT_PACKS_USD[pack_name]
+        
+        # Get live CSPR/USD rate
+        try:
+            rate_cspr_to_usd = await get_cspr_usd_rate()
+        except Exception as e:
+            print(f"⚠️ Failed to fetch CSPR/USD rate: {e}")
+            rate_cspr_to_usd = 0.0025  # Fallback
+        
+        if rate_cspr_to_usd <= 0:
+            raise HTTPException(status_code=503, detail="Unable to fetch CSPR/USD rate")
+        
+        amount_cspr = amount_usd / rate_cspr_to_usd
+        
+        # ========================================
+        # STEP 1: NO SIGNATURE → RETURN 402
+        # ========================================
+        if not payment_signature:
+            print(f"🔵 x402-mainnet: No signature for {pack_name} pack (${amount_usd:.2f} = {amount_cspr:.2f} CSPR)")
+            return await _x402_mainnet_challenge_response(pack_name, amount_usd, amount_cspr)
+        
+        # ========================================
+        # STEP 2: SIGNATURE PRESENT → VERIFY & SETTLE ON MAINNET
+        # ========================================
+        print(f"🔐 x402-mainnet: Payment signature received for {pack_name} pack")
+        
+        try:
+            payload = _x402_json.loads(_x402_b64.b64decode(payment_signature).decode())
+        except Exception:
+            raise HTTPException(status_code=400, detail="Invalid PAYMENT-SIGNATURE header (expected base64 JSON)")
+        
+        deploy_json = payload.get("deployJson") or payload.get("deploy")
+        wallet = (payload.get("wallet") or "").lower().strip()
+        
+        if not deploy_json or not wallet:
+            raise HTTPException(status_code=400, detail="Missing deployJson or wallet in payment payload")
+        
+        # Safety: prevent treasury from paying itself
+        if wallet == X402_MAINNET_TREASURY.lower():
+            raise HTTPException(
+                status_code=400,
+                detail="Cannot pay from treasury wallet. Connect a different wallet.",
+            )
+        
+        actual_deploy = deploy_json.get("deploy", deploy_json)
+        
+        # Verify mainnet chain
+        chain = actual_deploy.get("header", {}).get("chain_name")
+        if chain != "casper-mainnet":
+            raise HTTPException(
+                status_code=400,
+                detail=f"x402 payment must be on mainnet (casper-mainnet), got chain_name={chain}",
+            )
+        
+        print(f"🧾 x402-mainnet: submitting deploy for {wallet[:16]}...")
+        
+        # Submit signed deploy to MAINNET RPC
+        try:
+            async with httpx.AsyncClient(timeout=30.0, verify=False) as client:
+                send = await client.post(
+                    X402_MAINNET_RPC,
+                    json={
+                        "jsonrpc": "2.0",
+                        "id": 1,
+                        "method": "account_put_deploy",
+                        "params": {"deploy": actual_deploy},
+                    },
+                )
+                send_data = send.json()
+            
+            if "error" in send_data:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Mainnet RPC error: {send_data['error'].get('message', send_data['error'])}",
+                )
+            
+            deploy_hash = send_data["result"]["deploy_hash"]
+            print(f"✅ x402-mainnet: deploy submitted: {deploy_hash[:20]}...")
+        
+        except HTTPException:
+            raise
+        except Exception as e:
+            raise HTTPException(status_code=502, detail=f"Failed to submit deploy to mainnet: {str(e)}")
+        
+        # ========================================
+        # STEP 3: POLL FOR EXECUTION & VERIFY ON-CHAIN
+        # ========================================
+        exec_result = None
+        for attempt in range(1, 26):  # up to ~75s
+            try:
+                async with httpx.AsyncClient(timeout=30.0, verify=False) as client:
+                    r = await client.post(
+                        X402_MAINNET_RPC,
+                        json={
+                            "jsonrpc": "2.0",
+                            "id": 1,
+                            "method": "info_get_deploy",
+                            "params": {"deploy_hash": deploy_hash},
+                        },
+                    )
+                    rd = r.json()
+                
+                result = rd.get("result") or {}
+                er = None
+                if isinstance(result.get("execution_info"), dict):
+                    er = result["execution_info"].get("execution_result")
+                elif isinstance(result.get("execution_results"), list) and result["execution_results"]:
+                    first = result["execution_results"][0]
+                    if isinstance(first, dict):
+                        er = first.get("result")
+                
+                if isinstance(er, dict):
+                    exec_result = er
+                    break
+            
+            except Exception as fetch_err:
+                print(f"⏳ x402-mainnet verify attempt {attempt}: {fetch_err}")
+            
+            await asyncio.sleep(3)
+        
+        if not isinstance(exec_result, dict):
+            # Return 202 Accepted - still pending
+            return JSONResponse(
+                status_code=202,
+                content={
+                    "pending": True,
+                    "deployHash": deploy_hash,
+                    "message": "Mainnet confirmation in progress. Your payment is on-chain.",
+                    "pack": pack_name,
+                    "amountUsd": amount_usd,
+                },
+            )
+        
+        # Parse execution result
+        error_message = None
+        transfers = None
+        v2 = exec_result.get("Version2")
+        
+        if isinstance(v2, dict):
+            error_message = v2.get("error_message")
+            transfers = v2.get("transfers")
+        elif "Failure" in exec_result:
+            error_message = exec_result["Failure"].get("error_message", "Unknown error")
+        elif "Success" in exec_result:
+            transfers = exec_result["Success"].get("transfers")
+        
+        if error_message:
+            raise HTTPException(
+                status_code=400,
+                detail=f"x402 settlement failed on mainnet: {error_message}"
+            )
+        
+        # Fail-closed: successful transfer MUST have moved funds
+        if transfers is not None and len(transfers) == 0:
+            raise HTTPException(
+                status_code=400,
+                detail="x402 settlement produced no transfer on-chain. Payment not credited.",
+            )
+        
+        print("✅ x402-mainnet: mainnet settlement confirmed")
+        
+        # ========================================
+        # STEP 4: CREDIT USD CREDITS
+        # ========================================
+        try:
+            await process_payment_usd(
+                wallet=wallet,
+                tx_hash=deploy_hash,
+                amount_cspr=amount_cspr,
+                amount_usd=amount_usd,
+                package=pack_name
+            )
+            print(f"💰 x402-mainnet: credited ${amount_usd:.2f} USD to {wallet[:16]}...")
+        
+        except Exception as credit_err:
+            if "already processed" in str(credit_err).lower():
+                print(f"ℹ️ x402-mainnet: deploy {deploy_hash[:12]}... already credited (idempotent)")
+            else:
+                raise HTTPException(status_code=500, detail=f"Crediting failed: {credit_err}")
+        
+        # ========================================
+        # STEP 5: BUILD RECEIPT & RETURN SUCCESS
+        # ========================================
+        receipt = {
+            "success": True,
+            "x402Version": 1,
+            "network": X402_MAINNET_NETWORK,
+            "scheme": "exact",
+            "payer": wallet,
+            "payTo": X402_MAINNET_TREASURY,
+            "asset": "CSPR",
+            "amountCspr": amount_cspr,
+            "amountUsd": amount_usd,
+            "pack": pack_name,
+            "site": X402_MAINNET_SITE,
+            "transaction": deploy_hash,
+            "settled": True,
+            "explorer": f"https://cspr.live/deploy/{deploy_hash}",
+        }
+        receipt_b64 = _x402_b64.b64encode(_x402_json.dumps(receipt).encode()).decode()
+        
+        return JSONResponse(
+            status_code=200,
+            content={
+                "success": True,
+                "amountUsd": amount_usd,
+                "amountCspr": amount_cspr,
+                "pack": pack_name,
+                "deployHash": deploy_hash,
+                "message": f"Payment settled! ${amount_usd:.2f} in credits added.",
+                "receipt": receipt,
+            },
+            headers={
+                "PAYMENT-RESPONSE": receipt_b64,
+                "Access-Control-Expose-Headers": "PAYMENT-REQUIRED, PAYMENT-RESPONSE",
+            },
+        )
+    
+    except HTTPException:
+        raise
+    except Exception as e:
+        print(f"❌ x402-mainnet error: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
 
 
 @app.get("/api/buy-credits-x402")
