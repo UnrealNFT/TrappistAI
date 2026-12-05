@@ -1408,11 +1408,11 @@ async def buy_credits_mainnet_x402(
         # ========================================
         try:
             await process_payment_usd(
-                wallet=wallet,
+                wallet_address=wallet,
                 tx_hash=deploy_hash,
                 amount_cspr=amount_cspr,
                 amount_usd=amount_usd,
-                package=pack_name
+                package_name=pack_name
             )
             print(f"💰 x402-mainnet: credited ${amount_usd:.2f} USD to {wallet[:16]}...")
         
