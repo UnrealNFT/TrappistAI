@@ -2827,7 +2827,7 @@ async def agent_generate_video(
 class PartnerImageRequest(BaseModel):
     prompt: str
     model: str = "schnell"
-    image_url: str = None
+    image_url: Optional[str] = None
 
 PARTNER_WALLETS = {
     os.getenv("SKYLAWS_API_KEY"): os.getenv("SKYLAWS_WALLET"),
@@ -3568,7 +3568,7 @@ class MintRWARequest(BaseModel):
     ipfsHash: str = ""  # Will be added later
     prompt: str = ""
     model: str = ""
-    telegramUserId: int = None
+    telegramUserId: Optional[int] = None
     metadata: dict = {}
     totalShares: int = 100  # Customizable number of parts (100, 1000, 10000, etc.)
     isPublic: bool = False  # New: for public sharing
