@@ -584,8 +584,8 @@ async def process_payment_usd(wallet_address: str, tx_hash: str, amount_cspr: fl
             conn.execute(
                 text("""
                     INSERT INTO payments 
-                    (wallet_address, amount_cspr, amount_usd, credits_purchased, package_name, transaction_hash, network, status, confirmed_at)
-                    VALUES (:wallet, :amount_cspr, :amount_usd, :credits, :package, :tx, 'mainnet', 'confirmed', CURRENT_TIMESTAMP)
+                    (wallet_address, amount_cspr, amount_usd, credits_purchased, tokens_purchased, package_name, transaction_hash, network, status, confirmed_at)
+                    VALUES (:wallet, :amount_cspr, :amount_usd, :credits, 0, :package, :tx, 'mainnet', 'confirmed', CURRENT_TIMESTAMP)
                 """),
                 {
                     "wallet": wallet_normalized,
