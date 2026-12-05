@@ -242,7 +242,8 @@ def get_credits_usd_pg(telegram_user_id: int) -> dict:
                         print(f"⚠️ No user found via either method for telegram_user_id={telegram_user_id}")
                 
                 if result:
-                    credits_usd, tokens = result
+                    # NUMERIC columns come back as Decimal
+                    credits_usd, tokens = float(result[0]), int(result[1])
                     # Convert tokens to USD at 1 token = $0.01
                     tokens_usd_equivalent = tokens * 0.01
                     total_usd = credits_usd + tokens_usd_equivalent
@@ -322,7 +323,7 @@ def consume_credits_usd_pg(telegram_user_id: int, amount_usd: float, admin_usern
                         "cost_breakdown": {"usd_consumed": 0.0, "tokens_consumed": 0}
                     }
                 
-                credits_usd, tokens = result
+                credits_usd, tokens = float(result[0]), int(result[1])
                 usd_consumed = 0.0
                 tokens_consumed = 0
                 
