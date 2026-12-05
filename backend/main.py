@@ -1261,7 +1261,7 @@ async def buy_credits_mainnet_x402(
         # ========================================
         if not payment_signature:
             print(f"🔵 x402-mainnet: No signature for {pack_name} pack (${amount_usd:.2f} = {amount_cspr:.2f} CSPR)")
-            return await _x402_mainnet_challenge_response(pack_name, amount_usd, amount_cspr)
+            return _x402_mainnet_challenge_response(pack_name, amount_usd, amount_cspr)
         
         # ========================================
         # STEP 2: SIGNATURE PRESENT → VERIFY & SETTLE ON MAINNET
