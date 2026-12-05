@@ -369,7 +369,10 @@ async def get_balance(request: Request, wallet_address: str):
             "currency": "USD"
         }
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        print(f"❌ Error in get_balance: {e}")
+        import traceback
+        traceback.print_exc()
+        raise HTTPException(status_code=500, detail=f"Database error: {str(e)}")
 
 @app.get("/api/user/{wallet_address}/payments")
 @limiter.limit("50/minute")
