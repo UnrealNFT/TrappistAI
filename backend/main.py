@@ -83,6 +83,66 @@ def get_job(job_id: str) -> Optional[dict]:
 # Rate limiting
 limiter = Limiter(key_func=get_remote_address)
 
+def run_usd_migration():
+    """
+    Ensure USD credits schema exists (credits_usd columns).
+    Safe to run multiple times (uses IF NOT EXISTS patterns).
+    """
+    try:
+        DATABASE_URL = os.getenv("DATABASE_URL")
+        if not DATABASE_URL:
+            print("⚠️ DATABASE_URL not set - skipping USD migration")
+            return
+        
+        if "sqlite" in DATABASE_URL:
+            print("⚠️ SQLite detected - skipping USD migration (not needed)")
+            return
+        
+        print("🔧 Running USD credits migration...")
+        conn = psycopg2.connect(DATABASE_URL)
+        conn.autocommit = True
+        cur = conn.cursor()
+        
+        # Add credits_usd to users table
+        try:
+            cur.execute("SELECT credits_usd FROM users LIMIT 1")
+        except psycopg2.errors.UndefinedColumn:
+            print("  📊 Adding credits_usd to users...")
+            cur.execute("ALTER TABLE users ADD COLUMN credits_usd NUMERIC(10, 2) DEFAULT 0")
+            cur.execute("CREATE INDEX IF NOT EXISTS idx_users_credits ON users(credits_usd)")
+            print("  ✅ Added credits_usd to users")
+        
+        # Add columns to payments table
+        try:
+            cur.execute("SELECT amount_usd FROM payments LIMIT 1")
+        except psycopg2.errors.UndefinedColumn:
+            print("  📊 Adding amount_usd to payments...")
+            cur.execute("ALTER TABLE payments ADD COLUMN amount_usd NUMERIC(10, 2) DEFAULT NULL")
+            print("  ✅ Added amount_usd to payments")
+        
+        try:
+            cur.execute("SELECT credits_purchased FROM payments LIMIT 1")
+        except psycopg2.errors.UndefinedColumn:
+            print("  📊 Adding credits_purchased to payments...")
+            cur.execute("ALTER TABLE payments ADD COLUMN credits_purchased NUMERIC(10, 2) DEFAULT NULL")
+            print("  ✅ Added credits_purchased to payments")
+        
+        # Add cost_usd to generations table
+        try:
+            cur.execute("SELECT cost_usd FROM generations LIMIT 1")
+        except psycopg2.errors.UndefinedColumn:
+            print("  📊 Adding cost_usd to generations...")
+            cur.execute("ALTER TABLE generations ADD COLUMN cost_usd NUMERIC(10, 2) DEFAULT NULL")
+            print("  ✅ Added cost_usd to generations")
+        
+        cur.close()
+        conn.close()
+        print("✅ USD credits migration complete!")
+        
+    except Exception as e:
+        print(f"⚠️ USD migration warning: {e}")
+        # Don't crash - this is non-fatal
+
 # Lifecycle management
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -94,6 +154,12 @@ async def lifespan(app: FastAPI):
         print("✅ Database initialized")
     except Exception as e:
         print(f"⚠️ Database init warning: {e}")
+    
+    # Run USD migration
+    try:
+        run_usd_migration()
+    except Exception as e:
+        print(f"⚠️ USD migration error: {e}")
     
     listener_task = asyncio.create_task(listen_payments())
     print("🚀 CSPR payment listener started")

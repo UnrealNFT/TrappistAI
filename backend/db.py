@@ -337,60 +337,97 @@ async def get_user_credits_usd(wallet_address: str) -> dict:
     try:
         wallet_normalized = wallet_address.lower().strip()
         with engine.connect() as conn:
-            # Try to get both tokens and credits_usd (handle missing column gracefully)
+            # First, check if credits_usd column exists
             try:
-                result = conn.execute(
+                col_check = conn.execute(
                     text("""
-                        SELECT 
-                            COALESCE(credits_usd, 0.0) as credits_usd,
-                            COALESCE(tokens, 0) as tokens
-                        FROM users 
-                        WHERE wallet_address = :wallet 
-                        LIMIT 1
-                    """),
-                    {"wallet": wallet_normalized}
+                        SELECT EXISTS (
+                            SELECT FROM information_schema.columns 
+                            WHERE table_name = 'users' AND column_name = 'credits_usd'
+                        )
+                    """)
                 )
-                row = result.fetchone()
-                if not row:
+                col_exists = col_check.fetchone()[0]
+            except Exception as e:
+                print(f"⚠️ Could not check column existence: {e} - assuming column doesn't exist")
+                col_exists = False
+            
+            if col_exists:
+                # credits_usd column exists, use full query
+                try:
+                    result = conn.execute(
+                        text("""
+                            SELECT 
+                                COALESCE(credits_usd, 0.0) as credits_usd,
+                                COALESCE(tokens, 0) as tokens
+                            FROM users 
+                            WHERE wallet_address = :wallet 
+                            LIMIT 1
+                        """),
+                        {"wallet": wallet_normalized}
+                    )
+                    row = result.fetchone()
+                    if not row:
+                        return {
+                            "credits_usd": 0.0,
+                            "tokens": 0,
+                            "total_usd": 0.0,
+                            "has_usd_credits": False
+                        }
+                    
+                    credits_usd = float(row[0]) if row[0] else 0.0
+                    tokens = int(row[1]) if row[1] else 0
+                    total_usd = credits_usd + (tokens * 0.01)
+                    
+                    return {
+                        "credits_usd": credits_usd,
+                        "tokens": tokens,
+                        "total_usd": total_usd,
+                        "has_usd_credits": credits_usd > 0
+                    }
+                except Exception as e:
+                    print(f"⚠️ Error querying with credits_usd: {e} - falling back to tokens only")
+                    # Fall through to tokens-only query
+            
+            # Fallback: use tokens-only query (column doesn't exist or error occurred)
+            # Create a new connection to reset transaction state if needed
+            with engine.connect() as conn2:
+                try:
+                    result = conn2.execute(
+                        text("SELECT COALESCE(tokens, 0) as tokens FROM users WHERE wallet_address = :wallet LIMIT 1"),
+                        {"wallet": wallet_normalized}
+                    )
+                    row = result.fetchone()
+                    tokens = int(row[0]) if row else 0
+                    total_usd = tokens * 0.01
+                    
+                    return {
+                        "credits_usd": 0.0,
+                        "tokens": tokens,
+                        "total_usd": total_usd,
+                        "has_usd_credits": False
+                    }
+                except Exception as e:
+                    print(f"⚠️ Fallback query also failed: {e}")
+                    # Last resort: return zero balance
                     return {
                         "credits_usd": 0.0,
                         "tokens": 0,
                         "total_usd": 0.0,
                         "has_usd_credits": False
                     }
-                
-                credits_usd = float(row[0]) if row[0] else 0.0
-                tokens = int(row[1]) if row[1] else 0
-                total_usd = credits_usd + (tokens * 0.01)
-                
-                return {
-                    "credits_usd": credits_usd,
-                    "tokens": tokens,
-                    "total_usd": total_usd,
-                    "has_usd_credits": credits_usd > 0
-                }
-            except Exception as e:
-                # If credits_usd column doesn't exist, fall back to tokens only
-                print(f"⚠️ Could not get credits_usd column: {e} - falling back to tokens")
-                result = conn.execute(
-                    text("SELECT COALESCE(tokens, 0) as tokens FROM users WHERE wallet_address = :wallet LIMIT 1"),
-                    {"wallet": wallet_normalized}
-                )
-                row = result.fetchone()
-                tokens = int(row[0]) if row else 0
-                total_usd = tokens * 0.01
-                
-                return {
-                    "credits_usd": 0.0,
-                    "tokens": tokens,
-                    "total_usd": total_usd,
-                    "has_usd_credits": False
-                }
+                    
     except Exception as e:
         print(f"❌ Error in get_user_credits_usd: {e}")
         import traceback
         traceback.print_exc()
-        raise
+        # Return safe default instead of raising
+        return {
+            "credits_usd": 0.0,
+            "tokens": 0,
+            "total_usd": 0.0,
+            "has_usd_credits": False
+        }
 
 
 async def add_credits_usd(wallet_address: str, amount_usd: float) -> float:
