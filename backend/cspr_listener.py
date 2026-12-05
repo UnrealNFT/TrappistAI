@@ -1,6 +1,7 @@
 """
 CSPR Payment Listener - WebSocket connection to CSPR.cloud
-Monitors transfers to receiver wallet and credits tokens automatically
+Monitors transfers to receiver wallet and credits USD automatically
+Conversion: live CSPR/USD rate from CoinGecko
 """
 import asyncio
 import json
@@ -10,7 +11,8 @@ import websockets
 import httpx
 from dotenv import load_dotenv
 
-from db import process_payment
+from db import process_payment_usd
+from prices import get_cspr_usd_rate
 
 load_dotenv()
 
@@ -21,10 +23,8 @@ CSPR_CLOUD_KEY = os.getenv("CSPR_CLOUD_KEY", "")
 CSPR_CLOUD_WS = "wss://streaming.mainnet.cspr.cloud/transfers"
 RPC_URL = "https://node.mainnet.casper.network/rpc"
 
-# Package unique
-PACKAGES = {
-    10: {"tokens": 100, "name": "Starter"},
-}
+# Minimum payment in USD (avoid dust)
+MIN_USD = 0.01
 
 
 def normalize_hash(hash_str):
@@ -65,7 +65,16 @@ async def process_transfer(transfer: dict):
         amount_motes = int(transfer.get("amount", 0))
         amount_cspr = amount_motes / 1e9
         
-        print(f"[CSPR] Processing: {amount_cspr} CSPR - Deploy: {deploy_hash[:20]}...")
+        # Get live CSPR/USD rate
+        cspr_rate = get_cspr_usd_rate()
+        amount_usd = round(amount_cspr * cspr_rate, 2)
+        
+        # Minimum payment: $0.01
+        if amount_usd < MIN_USD:
+            print(f"[CSPR] ⚠️ Dust payment: ${amount_usd:.2f} USD ({amount_cspr} CSPR) - Minimum is ${MIN_USD} USD")
+            return
+        
+        print(f"[CSPR] Processing: {amount_cspr} CSPR = ${amount_usd:.2f} USD - Deploy: {deploy_hash[:20]}...")
         
         # Fetch sender
         sender_pubkey = await fetch_deploy_sender(deploy_hash)
@@ -73,23 +82,17 @@ async def process_transfer(transfer: dict):
             print(f"[CSPR] Could not extract sender public key")
             return
         
-        # Match package
-        pkg = PACKAGES.get(round(amount_cspr))
-        if not pkg:
-            print(f"[CSPR] Invalid amount: {amount_cspr} CSPR - No matching package")
-            return
-        
-        # Save payment and credit tokens
-        success = await process_payment(
+        # Save payment and credit USD
+        success = await process_payment_usd(
             wallet_address=sender_pubkey,
             tx_hash=deploy_hash,
             amount_cspr=amount_cspr,
-            tokens=pkg["tokens"],
-            package_name=pkg["name"]
+            amount_usd=amount_usd,
+            package_name=f"Custom ({amount_cspr} CSPR)"
         )
         
         if success:
-            print(f"[CSPR] ✅ {pkg['name']} package ({pkg['tokens']} tokens) credited to {sender_pubkey[:20]}...")
+            print(f"[CSPR] ✅ ${amount_usd:.2f} USD credited ({amount_cspr} CSPR) to {sender_pubkey[:20]}...")
         else:
             print(f"[CSPR] ⚠️ Payment already processed or error occurred")
         

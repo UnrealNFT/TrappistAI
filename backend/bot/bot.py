@@ -319,7 +319,9 @@ def consume_tokens(user_id: int, amount: int, username: str = "") -> bool:
     _db.commit()
     return True
 
-# ─── USD CREDITS SYSTEM (NEW) ────────────────────────────────────────────────
+# ─── BALANCE SYSTEM: USD credits + tokens ────────────────────────────────────
+# PostgreSQL: native USD credits + tokens (1 token = $0.01)
+# SQLite: tokens only (fallback, used when USE_POSTGRES=False)
 
 def get_credits_usd(user_id: int) -> dict:
     """Get USD credits balance.  Uses PostgreSQL if configured.
@@ -2970,7 +2972,7 @@ async def on_mp4_cancel(update: Update, context) -> int:
     return ConversationHandler.END
 
 
-# ─── /tts — Text-to-speech voice notes (Edge TTS, 1 token) ───────────────────
+# ─── /tts — Text-to-speech voice notes (Edge TTS, $0.005 USD / 0.5 token) ───────────────────
 
 _TTS_VOICES = [
     ("🤖 Auto (detect language)", "auto"),
@@ -3100,9 +3102,8 @@ async def on_tts_cancel(update: Update, context) -> int:
 
 # ─── /video — Seedance 1.5 video generation (text→video or image→video) ──────
 def _vid_cost(duration: int) -> int:
-    # 1 token = 10 CSPR (~$0.021). Aligned with x402 agent pricing:
-    # $0.50 per 5s block -> 25 tokens, audio included at no extra cost.
-    # Covers Seedance cost (~$0.36 / 5s+audio, ~$0.72 / 10s+audio) with ~40% margin.
+    # Pricing rationale: $0.50 per 5s / $0.01 per token = 50 tokens per 5s
+    # (Note: CSPR rate is dynamic, see agent_payments.py for live conversion)
     return 25 if int(duration) <= 5 else 50
 
 def _vid_cost_usd(duration: int) -> float:

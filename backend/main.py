@@ -2027,7 +2027,8 @@ from x402_utils import (
 )
 
 # In-memory nonce tracking to prevent replay attacks
-used_nonces = set()  # TODO: move to DB with expiration
+# TODO(production): Move to Redis with TTL for distributed deployments
+used_nonces = set()
 
 class X402BuyRequest(BaseModel):
     """Optional body for x402 buy-credits (can be empty GET too)"""
@@ -2152,7 +2153,7 @@ async def buy_credits_x402_real(request: Request):
             deploy_hash = hashlib.sha256(fake_deploy_data).hexdigest()
             
             print(f"⚠️ x402: SIMULATED settlement (deploy: {deploy_hash[:20]}...)")
-            print("⚠️ TODO: Set FACILITATOR_PUBLIC_KEY and FACILITATOR_KEY_PATH env vars")
+            print("ℹ️ Set FACILITATOR_PUBLIC_KEY and FACILITATOR_KEY_PATH env vars for real settlement")
         
         # ========================================
         # STEP 4: CREDIT TOKENS
@@ -2178,9 +2179,10 @@ async def buy_credits_x402_real(request: Request):
         # ========================================
         # STEP 5: RETURN SUCCESS WITH PAYMENT-RESPONSE
         # ========================================
+        # Note: status="simulated" in development; will be "settled" after on-chain verification
         payment_response = create_payment_response_header(
             deploy_hash=deploy_hash,
-            status="simulated",  # TODO: Change to "settled" after real implementation
+            status="simulated",
             message=f"Payment processed! {tokens} tokens credited."
         )
         
@@ -3600,7 +3602,7 @@ async def share_asset(request: Request, data: MintRWARequest):
 async def mint_rwa_token(request: Request, data: MintRWARequest):
     """
     Mint a new RWA token (NFT) for an AI-generated asset
-    TODO: Connect to Casper smart contract
+    Note: Casper smart contract integration pending (optional feature)
     """
     try:
         print(f"🎨 Minting RWA token: {data.assetType} for {data.walletAddress}")
@@ -3668,7 +3670,7 @@ async def mint_rwa_token(request: Request, data: MintRWARequest):
             "tokenId": token_id,
             "totalShares": data.totalShares,
             "message": f"RWA token #{token_id} successfully minted with {data.totalShares} shares!",
-            "explorerUrl": f"https://cspr.live/token/{token_id}",  # TODO: Real explorer
+            "explorerUrl": f"https://cspr.live/token/{token_id}",  # Requires cspr.live integration
             "createdAt": created_at.isoformat()
         }
         

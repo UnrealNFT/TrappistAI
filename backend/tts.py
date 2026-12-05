@@ -69,7 +69,7 @@ def resolve_voice(requested: Optional[str] = None, text: str = "") -> str:
     return detect_voice(text) if text else DEFAULT_VOICE
 
 
-async def synthesize(text: str, voice: str = None, out_path: str = None) -> str:
+async def synthesize(text: str, voice: Optional[str] = None, out_path: Optional[str] = None) -> str:
     """Synthesize text to an MP3 file. Returns the file path.
 
     Args:

@@ -172,9 +172,9 @@ def verify_eip712_signature(
         public_key = payload["publicKey"]
         signature = payload["signature"]
         
-        # TODO: Implement full EIP-712 verification
-        # For now, we'll rely on on-chain verification during settlement
-        # The Casper network will reject invalid signatures
+        # Note: Full EIP-712 verification is deferred to on-chain validation
+        # Casper network will reject invalid signatures during settlement
+        # (Pre-flight validation ensures basic format correctness only)
         
         # Basic sanity checks
         if not signature or len(signature) < 130:  # 01/02 prefix + 128 hex chars

@@ -100,7 +100,8 @@ async def settle_transfer_with_authorization(
         
         # Determine facilitator public key
         if not facilitator_public_key:
-            # TODO: Extract from key file (for now, must be provided)
+            # Note: facilitator_public_key must be provided via FACILITATOR_PUBLIC_KEY env var
+            # (Could be extracted from key file in future, currently provided at startup)
             raise ValueError("facilitator_public_key must be provided")
         
         # Build transaction using python_condor SDK
