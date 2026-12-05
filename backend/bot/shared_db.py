@@ -201,6 +201,10 @@ def get_credits_usd_pg(telegram_user_id: int) -> dict:
     """
     Get USD credits balance for a Telegram user.
     Returns dict: {credits_usd: float, tokens: int, total_usd_equivalent: float}
+    
+    Searches by:
+    1. telegram_user_id (direct link)
+    2. telegram_verification table (if wallet linked but not yet synced to users)
     """
     if not DATABASE_URL:
         return {"credits_usd": 0.0, "tokens": 0, "total_usd_equivalent": 0.0}
@@ -208,6 +212,7 @@ def get_credits_usd_pg(telegram_user_id: int) -> dict:
     try:
         with get_pg_connection() as conn:
             with conn.cursor() as cur:
+                # Try direct search by telegram_user_id first
                 cur.execute("""
                     SELECT COALESCE(credits_usd, 0.0), COALESCE(tokens, 0)
                     FROM users 
@@ -215,6 +220,17 @@ def get_credits_usd_pg(telegram_user_id: int) -> dict:
                     LIMIT 1
                 """, (telegram_user_id,))
                 result = cur.fetchone()
+                
+                # If not found, try via telegram_verification table (wallet linked)
+                if not result:
+                    cur.execute("""
+                        SELECT COALESCE(u.credits_usd, 0.0), COALESCE(u.tokens, 0)
+                        FROM users u
+                        INNER JOIN telegram_verification tv ON u.wallet_address = tv.wallet_address
+                        WHERE tv.verified = TRUE AND tv.telegram_user_id = %s
+                        LIMIT 1
+                    """, (telegram_user_id,))
+                    result = cur.fetchone()
                 
                 if result:
                     credits_usd, tokens = result
