@@ -1715,7 +1715,7 @@ async def cmd_start(update: Update, context) -> None:
         store_username_mapping(uid, user.username)
     
     if is_admin(user):
-        bonus = "\n\n🔑 *Admin mode active — unlimited access*"
+        bonus = "\n\n🔑 *Admin mode:*\n*/admin* — Admin panel\n*/gift* `@user amount` — Gift credits"
     elif is_new_user(uid):
         _db.execute("INSERT OR IGNORE INTO users(user_id, tokens) VALUES(?,0)", (uid,))
         _db.commit()
@@ -1725,13 +1725,20 @@ async def cmd_start(update: Update, context) -> None:
         bonus = f"\n\n💰 Your balance: `${balance['total_usd_equivalent']:.2f}` USD"
     await update.message.reply_text(
         "🎨 *TrappistAI* — AI Images & Music\n\n"
-        "🖼 */image* `prompt` → FLUX.1 image *(~5s)* — *$0.01 USD*\n"
+        "*Generation:*\n"
+        "🖼 */image* `prompt` → FLUX.1 image — *$0.01 USD*\n"
         "🎵 */music* → Complete song *(2-3 min)* — *$0.35 USD*\n"
-        "🧊 */3d* → turn an image into a 3D model — *$0.50-$0.75 USD*\n"
-        "🎬 */mp4c* → MP3 → MP4 converter *(free)*\n"
-        "💬 */text* `question` → Llama 3.3 chat *(free)*\n"
+        "🧊 */3d* → 3D model from image — *$0.50-$0.75 USD*\n"
+        "🎬 */video* → AI video *(5-10s)* — *$0.50-$1.00 USD*\n"
+        "🎙 */tts* `text` → Text-to-speech — *$0.005 USD*\n\n"
+        "*Free tools:*\n"
+        "💬 */text* `question` → Llama 3.3 chat\n"
+        "📰 */news* `[topic]` → Crypto news\n"
+        "🎬 */mp4c* → MP3 → MP4 converter\n\n"
+        "*Account:*\n"
         "💰 */balance* → Check your credits\n"
-        "🔋 */topup* → Buy more credits"
+        "🔋 */topup* → Buy more credits\n"
+        "🔗 */verify* `code` — Link Telegram + wallet"
         f"{bonus}",
         parse_mode=ParseMode.MARKDOWN,
     )
@@ -1976,18 +1983,23 @@ async def cmd_verify(update: Update, context) -> None:
 async def cmd_help(update: Update, context) -> None:
     await update.message.reply_text(
         "📖 *TrappistAI Help*\n\n"
-        "🖼 */image* `prompt` — FLUX.1 image **(1 token)**\n"
-        "🎵 */music* — wizard style→voice→theme→lyrics **(15 tokens)**\n"
-        "🧊 */3d* — turn an image into a 3D model **(25-35 tokens)**\n"
-        "🎬 */video* — Seedance 1.5 video **(25-50 tokens)**\n"
-        "🎬 */mp4c* — MP3 → MP4 converter **(free)**\n"
-        "🎙 */tts* `text` — text to speech voice note **(1 token)**\n"
-        "💬 */text* `question` — Llama 3.3 AI chat **(free)**\n"
-        "� */news* `[topic]` — latest crypto news **(free)**\n"
-        "💰 */balance* — check your balance\n"
-        "🔋 */topup* — buy more tokens\n"
-        "🔗 */link* — link with TrappistAI website\n\n"
-        "⚡ WaveSpeed + HeartMuLa + Groq",
+        "*Generation (paid):*\n"
+        "🖼 */image* `prompt` — FLUX.1 image — *$0.01 USD*\n"
+        "🎵 */music* — Complete song *(2-3 min)* — *$0.35 USD*\n"
+        "🧊 */3d* — 3D model from image — *$0.50-$0.75 USD*\n"
+        "🎬 */video* — AI video *(5-10s)* — *$0.50-$1.00 USD*\n"
+        "🎙 */tts* `text` — Text-to-speech voice note — *$0.005 USD*\n\n"
+        "*Free tools:*\n"
+        "💬 */text* `question` — Llama 3.3 AI chat\n"
+        "📰 */news* `[topic]` — Latest crypto news\n"
+        "🎬 */mp4c* — MP3 → MP4 converter\n\n"
+        "*Account & admin:*\n"
+        "💰 */balance* — Check your USD credits\n"
+        "🔋 */topup* — Buy more credits (x402 CSPR)\n"
+        "🔗 */verify* `code` — Link Telegram + wallet\n"
+        "🔑 */admin* — Admin panel *(admin only)*\n"
+        "🎁 */gift* `@user amount` — Gift credits *(admin only)*\n\n"
+        "⚡ Powered by: WaveSpeed + HeartMuLa + Groq + Casper x402",
         parse_mode=ParseMode.MARKDOWN,
     )
 
@@ -2735,8 +2747,14 @@ async def cmd_admin(update: Update, context) -> None:
         except ValueError:
             await update.message.reply_text("Use: `/admin balance USER_ID`", parse_mode=ParseMode.MARKDOWN)
             return
-        bal = get_tokens(target_id)
-        await update.message.reply_text(f"`{target_id}` : *{bal} token(s)*", parse_mode=ParseMode.MARKDOWN)
+        balance = get_credits_usd(target_id)
+        await update.message.reply_text(
+            f"👤 User `{target_id}`:\n"
+            f"💰 USD credits: `${balance['credits_usd']:.2f}`\n"
+            f"🎫 Legacy tokens: `{balance['tokens']}`\n"
+            f"💵 Total (USD): `${balance['total_usd_equivalent']:.2f}`",
+            parse_mode=ParseMode.MARKDOWN
+        )
     # /admin fetch <task_id> <user_id>
     elif len(args) == 3 and args[0] == "fetch":
         task_id   = args[1]
