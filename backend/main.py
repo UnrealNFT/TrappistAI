@@ -86,7 +86,7 @@ limiter = Limiter(key_func=get_remote_address)
 def run_usd_migration():
     """
     Ensure USD credits schema exists (credits_usd columns).
-    Safe to run multiple times (uses IF NOT EXISTS patterns).
+    Safe to run multiple times (uses information_schema checks).
     """
     try:
         DATABASE_URL = os.getenv("DATABASE_URL")
@@ -103,45 +103,80 @@ def run_usd_migration():
         conn.autocommit = True
         cur = conn.cursor()
         
-        # Add credits_usd to users table
-        try:
-            cur.execute("SELECT credits_usd FROM users LIMIT 1")
-        except psycopg2.errors.UndefinedColumn:
+        # Check if credits_usd column exists using information_schema
+        cur.execute("""
+            SELECT EXISTS (
+                SELECT FROM information_schema.columns 
+                WHERE table_name = 'users' AND column_name = 'credits_usd'
+            )
+        """)
+        credits_exists = cur.fetchone()[0]
+        
+        if not credits_exists:
             print("  📊 Adding credits_usd to users...")
             cur.execute("ALTER TABLE users ADD COLUMN credits_usd NUMERIC(10, 2) DEFAULT 0")
             cur.execute("CREATE INDEX IF NOT EXISTS idx_users_credits ON users(credits_usd)")
             print("  ✅ Added credits_usd to users")
+        else:
+            print("  ✅ credits_usd already exists in users")
         
-        # Add columns to payments table
-        try:
-            cur.execute("SELECT amount_usd FROM payments LIMIT 1")
-        except psycopg2.errors.UndefinedColumn:
+        # Check and add amount_usd to payments
+        cur.execute("""
+            SELECT EXISTS (
+                SELECT FROM information_schema.columns 
+                WHERE table_name = 'payments' AND column_name = 'amount_usd'
+            )
+        """)
+        amount_usd_exists = cur.fetchone()[0]
+        
+        if not amount_usd_exists:
             print("  📊 Adding amount_usd to payments...")
             cur.execute("ALTER TABLE payments ADD COLUMN amount_usd NUMERIC(10, 2) DEFAULT NULL")
             print("  ✅ Added amount_usd to payments")
+        else:
+            print("  ✅ amount_usd already exists in payments")
         
-        try:
-            cur.execute("SELECT credits_purchased FROM payments LIMIT 1")
-        except psycopg2.errors.UndefinedColumn:
+        # Check and add credits_purchased to payments
+        cur.execute("""
+            SELECT EXISTS (
+                SELECT FROM information_schema.columns 
+                WHERE table_name = 'payments' AND column_name = 'credits_purchased'
+            )
+        """)
+        credits_purchased_exists = cur.fetchone()[0]
+        
+        if not credits_purchased_exists:
             print("  📊 Adding credits_purchased to payments...")
             cur.execute("ALTER TABLE payments ADD COLUMN credits_purchased NUMERIC(10, 2) DEFAULT NULL")
             print("  ✅ Added credits_purchased to payments")
+        else:
+            print("  ✅ credits_purchased already exists in payments")
         
-        # Add cost_usd to generations table
-        try:
-            cur.execute("SELECT cost_usd FROM generations LIMIT 1")
-        except psycopg2.errors.UndefinedColumn:
+        # Check and add cost_usd to generations
+        cur.execute("""
+            SELECT EXISTS (
+                SELECT FROM information_schema.columns 
+                WHERE table_name = 'generations' AND column_name = 'cost_usd'
+            )
+        """)
+        cost_usd_exists = cur.fetchone()[0]
+        
+        if not cost_usd_exists:
             print("  📊 Adding cost_usd to generations...")
             cur.execute("ALTER TABLE generations ADD COLUMN cost_usd NUMERIC(10, 2) DEFAULT NULL")
             print("  ✅ Added cost_usd to generations")
+        else:
+            print("  ✅ cost_usd already exists in generations")
         
         cur.close()
         conn.close()
         print("✅ USD credits migration complete!")
         
     except Exception as e:
-        print(f"⚠️ USD migration warning: {e}")
-        # Don't crash - this is non-fatal
+        print(f"❌ USD migration error: {e}")
+        import traceback
+        traceback.print_exc()
+        # Don't crash - this is non-fatal, but log it
 
 # Lifecycle management
 @asynccontextmanager
