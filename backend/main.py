@@ -1288,12 +1288,12 @@ async def buy_credits_mainnet_x402(
         
         actual_deploy = deploy_json.get("deploy", deploy_json)
         
-        # Verify mainnet chain
-        chain = actual_deploy.get("header", {}).get("chain_name")
-        if chain != "casper-mainnet":
+        # Verify mainnet chain (accept both "casper" and "casper-mainnet")
+        chain = actual_deploy.get("header", {}).get("chain_name", "").lower()
+        if chain not in ("casper-mainnet", "casper"):
             raise HTTPException(
                 status_code=400,
-                detail=f"x402 payment must be on mainnet (casper-mainnet), got chain_name={chain}",
+                detail=f"x402 payment must be on mainnet, got chain_name={chain}",
             )
         
         print(f"🧾 x402-mainnet: submitting deploy for {wallet[:16]}...")
