@@ -1921,8 +1921,8 @@ async def cmd_verify(update: Update, context) -> None:
                     SELECT tokens, COALESCE(credits_usd, 0) as credits_usd FROM users WHERE wallet_address = %s
                 """, (wallet,))
                 balance_row = cur.fetchone()
-                tokens = balance_row[0] if balance_row else 0
-                credits_usd = balance_row[1] if balance_row else 0
+                tokens = int(balance_row[0]) if balance_row else 0
+                credits_usd = float(balance_row[1]) if balance_row else 0.0
                 total_usd = credits_usd + (tokens * 0.01)
                 
                 conn.commit()
