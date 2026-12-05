@@ -1888,9 +1888,9 @@ async def cmd_verify(update: Update, context) -> None:
                 # Mark as verified and store telegram_user_id
                 cur.execute("""
                     UPDATE telegram_verification
-                    SET verified = TRUE
+                    SET verified = TRUE, telegram_user_id = %s
                     WHERE verification_code = %s
-                """, (code,))
+                """, (uid, code))
                 
                 # Transfer any tokens gifted before linking (placeholder row)
                 placeholder_wallet = f"telegram:{uid}"

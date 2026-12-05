@@ -168,6 +168,23 @@ def run_usd_migration():
         else:
             print("  ✅ cost_usd already exists in generations")
         
+        # Check and add telegram_user_id to telegram_verification
+        cur.execute("""
+            SELECT EXISTS (
+                SELECT FROM information_schema.columns 
+                WHERE table_name = 'telegram_verification' AND column_name = 'telegram_user_id'
+            )
+        """)
+        tv_user_id_exists = cur.fetchone()[0]
+        
+        if not tv_user_id_exists:
+            print("  📊 Adding telegram_user_id to telegram_verification...")
+            cur.execute("ALTER TABLE telegram_verification ADD COLUMN telegram_user_id BIGINT")
+            cur.execute("CREATE INDEX IF NOT EXISTS idx_telegram_verification_user_id ON telegram_verification(telegram_user_id)")
+            print("  ✅ Added telegram_user_id to telegram_verification")
+        else:
+            print("  ✅ telegram_user_id already exists in telegram_verification")
+        
         cur.close()
         conn.close()
         print("✅ USD credits migration complete!")

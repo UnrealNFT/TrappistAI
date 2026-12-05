@@ -221,6 +221,11 @@ def get_credits_usd_pg(telegram_user_id: int) -> dict:
                 """, (telegram_user_id,))
                 result = cur.fetchone()
                 
+                if result:
+                    print(f"✅ Found user via direct telegram_user_id={telegram_user_id}")
+                else:
+                    print(f"ℹ️ No direct user found for telegram_user_id={telegram_user_id}, trying telegram_verification fallback...")
+                
                 # If not found, try via telegram_verification table (wallet linked)
                 if not result:
                     cur.execute("""
@@ -231,6 +236,10 @@ def get_credits_usd_pg(telegram_user_id: int) -> dict:
                         LIMIT 1
                     """, (telegram_user_id,))
                     result = cur.fetchone()
+                    if result:
+                        print(f"✅ Found user via telegram_verification fallback for telegram_user_id={telegram_user_id}")
+                    else:
+                        print(f"⚠️ No user found via either method for telegram_user_id={telegram_user_id}")
                 
                 if result:
                     credits_usd, tokens = result
@@ -246,6 +255,8 @@ def get_credits_usd_pg(telegram_user_id: int) -> dict:
                     return {"credits_usd": 0.0, "tokens": 0, "total_usd_equivalent": 0.0}
     except Exception as e:
         print(f"⚠️ Failed to get USD credits from PostgreSQL: {e}")
+        import traceback
+        traceback.print_exc()
         return {"credits_usd": 0.0, "tokens": 0, "total_usd_equivalent": 0.0}
 
 
