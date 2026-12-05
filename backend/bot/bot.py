@@ -2001,7 +2001,7 @@ async def cmd_help(update: Update, context) -> None:
         "🔗 */verify* `code` — Link Telegram + wallet\n"
         "🔑 */admin* — Admin panel *(admin only)*\n"
         "🎁 */gift* `@user amount` — Gift credits *(admin only)*\n\n"
-        "⚡ Powered by: WaveSpeed + HeartMuLa + Groq + Casper x402",
+        "⚡ Powered by Casper x402",
         parse_mode=ParseMode.MARKDOWN,
     )
 
