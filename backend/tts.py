@@ -11,6 +11,7 @@ import os
 import re
 import subprocess
 import tempfile
+from typing import Optional
 
 try:
     import edge_tts
@@ -52,7 +53,7 @@ def detect_voice(text: str) -> str:
     return VOICES["fr-female"] if fr_score >= en_score else VOICES["en-female"]
 
 
-def resolve_voice(requested: str = None, text: str = "") -> str:
+def resolve_voice(requested: Optional[str] = None, text: str = "") -> str:
     """Resolve a requested voice name/id to a valid edge-tts voice id.
 
     Accepts: a key of VOICES ('fr-female'), a raw edge-tts voice id
