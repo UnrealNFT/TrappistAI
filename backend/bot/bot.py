@@ -1822,6 +1822,10 @@ async def cmd_verify(update: Update, context) -> None:
         conn = psycopg.connect(DATABASE_URL)
         try:
             with conn.cursor() as cur:
+                # Ensure column exists (bot may deploy before backend migration runs)
+                cur.execute("ALTER TABLE telegram_verification ADD COLUMN IF NOT EXISTS telegram_user_id BIGINT")
+                conn.commit()
+
                 # Check if code exists and matches username
                 cur.execute("""
                     SELECT wallet_address, telegram_username, expires_at, verified
