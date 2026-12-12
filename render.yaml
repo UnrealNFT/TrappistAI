@@ -1,0 +1,39 @@
+services:
+  # FastAPI Backend
+  - type: web
+    name: trappistai-backend
+    runtime: python
+    region: oregon
+    plan: free
+    rootDir: backend
+    buildCommand: |
+      pip install -r requirements.txt
+      curl -sL https://github.com/h4ckf0r0day/obscura/releases/download/v0.2.9/obscura-x86_64-linux.tar.gz | tar xz -C /usr/local/bin --strip-components=1
+      chmod +x /usr/local/bin/obscura
+      echo "Obscura installed: $(/usr/local/bin/obscura --version)"
+    startCommand: |
+      echo "nameserver 8.8.8.8" > /etc/resolv.conf
+      echo "nameserver 1.1.1.1" >> /etc/resolv.conf
+      echo "options ndots:0" >> /etc/resolv.conf
+      uvicorn main:app --host 0.0.0.0 --port $PORT
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.11.9
+      - key: OBSCURA_BIN
+        value: /usr/local/bin/obscura
+      - key: OPENROUTER_API_KEY
+        sync: false
+    healthCheckPath: /
+
+  # Telegram Bot Worker + Crypto News Fetcher (same process)
+  - type: worker
+    name: trappistai-bot
+    runtime: python
+    region: oregon
+    plan: free
+    rootDir: backend
+    buildCommand: pip install -r requirements.txt
+    startCommand: python start_worker.py
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.11.9
