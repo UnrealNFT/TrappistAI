@@ -1,0 +1,100 @@
+services:
+  # FastAPI Backend (x402 payments + token API + Obscura web search)
+  - type: web
+    name: trappistai-backend
+    runtime: docker
+    region: oregon
+    plan: free
+    dockerfilePath: ./Dockerfile
+    envVars:
+      - key: OBSCURA_BIN
+        value: /usr/local/bin/obscura
+      - key: OPENROUTER_API_KEY
+        sync: false
+      - key: DATABASE_URL
+        sync: false
+      - key: GROQ_API_KEY
+        sync: false
+      - key: GROQ_MODEL
+        value: openai/gpt-oss-120b
+      - key: WAVESPEED_API_KEY
+        sync: false
+      - key: BOT_TOKEN
+        sync: false
+      - key: WEBHOOK_SECRET
+        sync: false
+      - key: ADMIN_SECRET
+        sync: false
+      - key: FACILITATOR_PUBLIC_KEY
+        sync: false
+      - key: SKYLAWS_API_KEY
+        sync: false
+      - key: SKYLAWS_WALLET
+        sync: false
+      - key: ALLOWED_ORIGINS
+        value: https://trappist.land,https://play.trappist.land,https://trappsitland.netlify.app
+    healthCheckPath: /health
+
+  # Telegram Bot Worker + Trappy Agent + Crypto News Fetcher (same process)
+  - type: worker
+    name: trappistai-bot
+    runtime: docker
+    region: oregon
+    plan: starter
+    dockerfilePath: ./Dockerfile.worker
+    dockerContext: .
+    envVars:
+      # --- TrappistAI Bot ---
+      - key: BOT_TOKEN
+        sync: false
+      - key: DATABASE_URL
+        sync: false
+      - key: BACKEND_API_URL
+        value: https://trappistai-backend.onrender.com
+      - key: GROQ_API_KEY
+        sync: false
+      - key: GROQ_MODEL
+        value: openai/gpt-oss-120b
+      - key: GROQ_API_KEYS
+        sync: false
+      - key: GROQ_SERVICE_KEYS
+        sync: false
+      - key: WAVESPEED_API_KEY
+        sync: false
+      - key: ADMIN_USERNAME
+        value: djaf77
+      # --- Trappy Agent ---
+      - key: TRAPPY_ENABLED
+        value: "true"
+      - key: TELEGRAM_BOT_TOKEN
+        sync: false
+      - key: ALLOWED_USER_IDS
+        sync: false
+      - key: OPENROUTER_API_KEY
+        sync: false
+      - key: LLM_MODEL
+        sync: false
+      - key: LLM_BASE_URL
+        value: https://openrouter.ai/api/v1
+      - key: TRAPPIST_API
+        value: https://trappistai-backend.onrender.com
+      - key: CASPER_PRIVATE_KEY
+        sync: false
+      - key: CASPER_KEY_ALGORITHM
+        sync: false
+      - key: NETWORK
+        value: testnet
+      - key: AUTO_PAY_USD
+        value: "1.0"
+      - key: MAX_X402_USD
+        value: "1.0"
+      - key: BRAVE_SEARCH_API_KEY
+        sync: false
+      - key: OBSCURA_BIN
+        value: /usr/local/bin/obscura
+      - key: TRAPPY_SYSTEM_PROMPT
+        sync: false
+      - key: WEBAPP_URL
+        value: https://appbot.netlify.app
+      - key: NETLIFY_TOKEN
+        sync: false
