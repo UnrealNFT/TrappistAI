@@ -3666,7 +3666,10 @@ async def agent_llm_chat(
                             args = _json.loads(call["function"].get("arguments") or "{}")
                             query = args.get("query", "")
                             if query:
+                                print(f"🔍 web_search: {query}")
                                 search_result = await obscura.search_web(query, http_client)
+                                results_count = len(search_result.get("results", []))
+                                print(f"✅ web_search returned {results_count} results")
                                 messages.append({
                                     "role": "tool",
                                     "tool_call_id": call.get("id", "call"),
@@ -3679,10 +3682,11 @@ async def agent_llm_chat(
                                     "content": "No query provided.",
                                 })
                         except Exception as search_err:
+                            print(f"❌ web_search failed: {search_err}")
                             messages.append({
                                 "role": "tool",
                                 "tool_call_id": call.get("id", "call"),
-                                "content": f"Search failed: {search_err}",
+                                "content": f"Web search is temporarily unavailable. Please answer based on your knowledge. Error: {search_err}",
                             })
                     else:
                         # Unknown tool: tell the model
