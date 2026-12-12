@@ -9,12 +9,12 @@ RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certifi
     chmod +x /usr/local/bin/obscura && \
     apt-get clean && rm -rf /var/lib/apt/lists/*
 
-# Install dependencies
-COPY requirements.txt .
+# Install dependencies (build context is repo root, so backend/ prefix needed)
+COPY backend/requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
 # Copy application
-COPY . .
+COPY backend/ .
 
 # Expose port
 EXPOSE 8000
