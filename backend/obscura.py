@@ -1,247 +1,177 @@
-"""Obscura web search client for the x402 LLM agent.
+"""Obscura web search for the x402 LLM agent.
 
-Obscura is a headless browser engine (Rust) that exposes a Chrome DevTools Protocol (CDP) endpoint.
-This module uses it to navigate to URLs and extract rendered text content (JavaScript included),
-so the LLM can "search the web" like a real browser — not just fetch raw HTML.
-
-When Obscura is running (default: http://localhost:9222), pages are rendered with full JS support.
-When it's not running, the search falls back to a simple httpx GET + HTML text extraction.
+100% Obscura — no DuckDuckGo, no httpx fallback.
+Uses `obscura fetch --dump markdown` to search via Bing and extract rendered content.
 
 Flow:
-  1. DuckDuckGo HTML search → get top 3 result URLs
-  2. For each URL: Obscura CDP (navigate + render) or httpx fallback
-  3. Extract text content from the rendered page
-  4. Return snippets + full content to the LLM
+  1. obscura fetch "https://www.bing.com/search?q=..." --dump markdown → rendered search results
+  2. Parse the markdown to extract result URLs and titles
+  3. For each result URL: obscura fetch <url> --dump text → page content
+  4. Return everything to the LLM
+
+Requires: OBSCURA_BIN env var pointing to the obscura binary (or obscura in PATH).
 """
 import asyncio
-import json
+import base64
 import logging
 import os
 import re
+import shutil
 from typing import Optional
-from urllib.parse import quote_plus, parse_qs, urlparse
-
-import httpx
+from urllib.parse import quote_plus
 
 logger = logging.getLogger(__name__)
 
-OBSCURA_URL = os.getenv("OBSCURA_URL", "http://localhost:9222")
 MAX_PAGES = 3
 MAX_CONTENT_CHARS = 4000
-NAVIGATE_TIMEOUT = 20  # seconds to wait for page render
+FETCH_TIMEOUT = 30
 
-_TAG_RE = re.compile(r"<[^>]+>")
-_SCRIPT_RE = re.compile(r"<script\b[^>]*>.*?</script\s*>", re.S | re.I)
-_STYLE_RE = re.compile(r"<style\b[^>]*>.*?</style\s*>", re.S | re.I)
 _WS_RE = re.compile(r"\s+")
 
 
-def _strip_html(html: str) -> str:
-    """Extract readable text from raw HTML (fallback when Obscura is not running)."""
-    text = _SCRIPT_RE.sub("", html)
-    text = _STYLE_RE.sub("", text)
-    text = _TAG_RE.sub(" ", text)
-    return _WS_RE.sub(" ", text).strip()[:MAX_CONTENT_CHARS]
+def _find_obscura_bin() -> str:
+    """Find the obscura binary."""
+    b = os.getenv("OBSCURA_BIN", "")
+    if b and os.path.exists(b):
+        return b
+    b = shutil.which("obscura")
+    if b:
+        return b
+    candidates = [
+        os.path.join(os.getcwd(), "obscura.exe"),
+        os.path.join(os.getcwd(), "obscura"),
+        os.path.join(os.path.expanduser("~"), "azz", "obscura-main", "target", "release", "deps", "obscura.exe"),
+        "/usr/local/bin/obscura",
+        "/usr/bin/obscura",
+    ]
+    for c in candidates:
+        if os.path.exists(c):
+            return c
+    return ""
 
 
-async def _check_obscura(http: httpx.AsyncClient) -> bool:
-    """Check if Obscura is running and reachable."""
+async def _obscura_fetch_url(url: str, dump: str = "text", timeout: int = FETCH_TIMEOUT) -> Optional[str]:
+    """Run `obscura fetch <url> --dump <dump> --quiet` and return stdout."""
+    bin_path = _find_obscura_bin()
+    if not bin_path:
+        logger.error("Obscura binary not found. Set OBSCURA_BIN or add obscura to PATH.")
+        return None
     try:
-        resp = await http.get(f"{OBSCURA_URL}/json/version", timeout=3)
-        return resp.status_code == 200
-    except Exception:
-        return False
-
-
-async def _obscura_fetch(url: str, http: httpx.AsyncClient) -> Optional[str]:
-    """Fetch a URL through Obscura's CDP endpoint: create a tab, navigate, extract text.
-
-    Uses the CDP HTTP endpoints (no WebSocket needed for the basic flow):
-      1. PUT /json/new?url  → creates a tab navigating to the URL, returns tab info
-      2. The tab's webSocketDebuggerUrl can be used for advanced CDP commands
-      3. For text extraction, we use Runtime.evaluate via WebSocket
-
-    If the simple HTTP approach fails, we fall back to httpx.
-    """
-    try:
-        # Step 1: Create a new tab that navigates to the URL
-        resp = await http.put(
-            f"{OBSCURA_URL}/json/new?{url}",
-            timeout=NAVIGATE_TIMEOUT,
+        proc = await asyncio.create_subprocess_exec(
+            bin_path, "fetch", url, "--dump", dump, "--quiet",
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
         )
-        if resp.status_code != 200:
-            logger.debug("Obscura: could not create tab for %s (status %d)", url, resp.status_code)
+        stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=timeout)
+        output = stdout.decode("utf-8", errors="replace")
+        if not output or len(output) < 20:
             return None
-
-        tab = resp.json()
-        ws_url = tab.get("webSocketDebuggerUrl")
-        tab_id = tab.get("id")
-
-        if not ws_url:
-            logger.debug("Obscura: no WebSocket URL for %s", url)
-            return None
-
-        # Step 2: Connect via WebSocket and extract the rendered text
-        try:
-            import websockets
-        except ImportError:
-            # websockets library not installed: fall back to HTTP
-            logger.debug("Obscura: websockets library not installed, using HTTP fallback")
-            return await _http_fetch(url, http)
-
-        try:
-            async with websockets.connect(ws_url, max_size=2 * 1024 * 1024) as ws:
-                # Wait for the page to load (Obscura renders JS)
-                await asyncio.sleep(3)
-
-                # Execute JavaScript to get the rendered text content
-                await ws.send(json.dumps({
-                    "id": 1,
-                    "method": "Runtime.evaluate",
-                    "params": {
-                        "expression": "document.body ? document.body.innerText : ''",
-                        "returnByValue": True,
-                    },
-                }))
-
-                # Read responses until we get our result
-                for _ in range(10):
-                    raw = await asyncio.wait_for(ws.recv(), timeout=10)
-                    msg = json.loads(raw)
-                    if msg.get("id") == 1:
-                        result = msg.get("result", {}).get("result", {})
-                        if result.get("type") == "string":
-                            text = result.get("value", "")
-                            return _WS_RE.sub(" ", text).strip()[:MAX_CONTENT_CHARS]
-                        break
-
-        except Exception as ws_exc:
-            logger.debug("Obscura: WebSocket failed for %s: %s", url, ws_exc)
-            return await _http_fetch(url, http)
-
-        finally:
-            # Close the tab to free resources
-            try:
-                await http.get(f"{OBSCURA_URL}/json/close/{tab_id}", timeout=5)
-            except Exception:
-                pass
-
+        return output
+    except asyncio.TimeoutError:
+        logger.debug("Obscura timed out for %s", url)
         return None
     except Exception as exc:
         logger.debug("Obscura fetch failed for %s: %s", url, exc)
         return None
 
 
-async def _http_fetch(url: str, http: httpx.AsyncClient) -> Optional[str]:
-    """Simple HTTP GET + HTML text extraction (fallback)."""
-    try:
-        resp = await http.get(url, timeout=REQUEST_TIMEOUT, follow_redirects=True,
-                              headers={"User-Agent": "Mozilla/5.0 (compatible; TrappistAI/1.0)"})
-        if resp.status_code != 200:
-            return None
-        content_type = resp.headers.get("content-type", "")
-        if "html" in content_type or "text" in content_type:
-            return _strip_html(resp.text)
-        return resp.text[:MAX_CONTENT_CHARS]
-    except Exception as exc:
-        logger.debug("HTTP fetch failed for %s: %s", url, exc)
-        return None
-
-
-async def search_web(query: str, http: Optional[httpx.AsyncClient] = None) -> dict:
-    """Search the web and return text snippets from the top results.
-
-    Uses DuckDuckGo's HTML endpoint (no API key needed) to find URLs, then fetches
-    each page (via Obscura if running, or plain HTTP as fallback) and extracts text.
-
-    Returns: {"query": str, "results": [{"url": str, "title": str, "snippet": str}]}
-    """
-    client = http or httpx.AsyncClient(timeout=REQUEST_TIMEOUT)
-    should_close = http is None
-
-    try:
-        # Step 1: Search via DuckDuckGo HTML (no API key, no rate limit issues)
-        search_url = f"https://html.duckduckgo.com/html/?q={quote_plus(query)}"
+def _decode_bing_url(bing_url: str) -> str:
+    """Extract the real URL from a Bing redirect (ck/a?...&u=a1<base64>)."""
+    u_match = re.search(r'[?&]u=a1([A-Za-z0-9+/=_-]+)', bing_url)
+    if u_match:
         try:
-            resp = await client.get(search_url, timeout=REQUEST_TIMEOUT,
-                                    headers={"User-Agent": "Mozilla/5.0 (compatible; TrappistAI/1.0)"})
-            if resp.status_code != 200:
-                return {"query": query, "results": [], "error": f"Search returned {resp.status_code}"}
-            html = resp.text
-        except Exception as exc:
-            return {"query": query, "results": [], "error": f"Search failed: {exc}"}
-
-        # Step 2: Extract result URLs and titles from DuckDuckGo HTML
-        results = []
-        # DuckDuckGo HTML results look like: <a class="result__a" href="...">Title</a>
-        # and snippets in <a class="result__snippet" ...>
-        link_pattern = re.compile(
-            r'<a[^>]+class="result__a"[^>]+href="([^"]+)"[^>]*>(.*?)</a>',
-            re.S | re.I
-        )
-        snippet_pattern = re.compile(
-            r'<a[^>]+class="result__snippet"[^>]*>(.*?)</a>',
-            re.S | re.I
-        )
-
-        links = link_pattern.findall(html)[:MAX_PAGES]
-        snippets = snippet_pattern.findall(html)[:MAX_PAGES]
-
-        for i, (url, title) in enumerate(links):
-            # Clean the URL (DuckDuckGo wraps URLs in a redirect)
-            if "uddg=" in url:
-                from urllib.parse import parse_qs, urlparse
-                parsed = urlparse(url)
-                qs = parse_qs(parsed.query)
-                url = qs.get("uddg", [url])[0]
-
-            # Clean title (strip HTML tags)
-            clean_title = _WS_RE.sub(" ", _TAG_RE.sub("", title)).strip()
-
-            # Get snippet
-            snippet = ""
-            if i < len(snippets):
-                snippet = _WS_RE.sub(" ", _TAG_RE.sub("", snippets[i])).strip()
-
-            results.append({"url": url, "title": clean_title, "snippet": snippet[:300]})
-
-        # Step 3: Fetch full content from top results (in parallel)
-        if results:
-            # Check once if Obscura is running (avoids 3 separate checks)
-            obscura_available = await _check_obscura(client)
-            if obscura_available:
-                logger.info("Obscura detected at %s — using JS rendering", OBSCURA_URL)
-
-            fetch_tasks = [_fetch_page(r["url"], client, use_obscura=obscura_available) for r in results]
-            contents = await asyncio.gather(*fetch_tasks, return_exceptions=True)
-            for r, content in zip(results, contents):
-                if isinstance(content, str) and content:
-                    r["content"] = content[:MAX_CONTENT_CHARS]
-
-        return {"query": query, "results": results}
-    finally:
-        if should_close:
-            await client.aclose()
+            encoded = u_match.group(1).replace("_", "/").replace("-", "+")
+            padding = 4 - len(encoded) % 4
+            if padding < 4:
+                encoded += "=" * padding
+            real_url = base64.b64decode(encoded).decode("utf-8", errors="replace")
+            if real_url.startswith("http"):
+                return real_url
+        except Exception:
+            pass
+    return bing_url
 
 
-async def _fetch_page(url: str, http: httpx.AsyncClient, use_obscura: bool = False) -> Optional[str]:
-    """Fetch a page: use Obscura (CDP + JS rendering) if available, fall back to plain HTTP."""
-    if use_obscura:
-        content = await _obscura_fetch(url, http)
-        if content:
-            return content
-    return await _http_fetch(url, http)
+def _parse_bing_markdown(md: str) -> list:
+    """Extract search results from Bing's markdown output."""
+    results = []
+    link_pattern = re.compile(r'\[([^\]]{5,200})\]\((https?://[^\)]{10,500})\)', re.S)
+    seen_urls = set()
+
+    # Bing internal tabs to skip
+    skip_titles = {"Images", "Videos", "Maps", "News", "Shopping", "Flights", "More", "Tools",
+                   "All", "AI Mode", "About Search Results", "Rewards", "Français",
+                   "About search results", "Results ranked by relevance"}
+
+    for title, url in link_pattern.findall(md):
+        if "javascript:" in url:
+            continue
+        clean_title = _WS_RE.sub(" ", title).strip()
+        if len(clean_title) < 3:
+            continue
+        # Skip Bing navigation tabs
+        if clean_title in skip_titles or clean_title.startswith("!["):
+            continue
+
+        if "bing.com/ck/a" in url:
+            url = _decode_bing_url(url)
+        # Skip Bing internal pages
+        if "bing.com" in url:
+            continue
+        if url in seen_urls:
+            continue
+        seen_urls.add(url)
+        results.append({"url": url, "title": clean_title, "snippet": ""})
+        if len(results) >= MAX_PAGES:
+            break
+
+    return results
 
 
-# Tool definition for the LLM (OpenAI function-calling format)
+async def search_web(query: str, http=None) -> dict:
+    """Search the web using Obscura (Bing + JS rendering). 100% Obscura, no fallback.
+
+    Returns: {"query": str, "results": [{"url": str, "title": str, "snippet": str, "content": str}]}
+    """
+    bin_path = _find_obscura_bin()
+    if not bin_path:
+        return {"query": query, "results": [], "error": "Obscura binary not found. Set OBSCURA_BIN."}
+
+    logger.info("Obscura found at %s", bin_path)
+
+    # Step 1: Search via Bing (rendered by Obscura)
+    search_url = f"https://www.bing.com/search?q={quote_plus(query)}&count={MAX_PAGES}"
+    markdown = await _obscura_fetch_url(search_url, dump="markdown", timeout=FETCH_TIMEOUT)
+    if not markdown:
+        return {"query": query, "results": [], "error": "Obscura could not fetch the search page"}
+
+    # Step 2: Parse results
+    results = _parse_bing_markdown(markdown)
+    if not results:
+        return {"query": query, "results": [], "raw_content": markdown[:MAX_CONTENT_CHARS * 2],
+                "error": "Could not parse results, raw content provided"}
+
+    # Step 3: Fetch full content from top results (in parallel)
+    fetch_tasks = [_obscura_fetch_url(r["url"], dump="text", timeout=FETCH_TIMEOUT) for r in results]
+    contents = await asyncio.gather(*fetch_tasks, return_exceptions=True)
+    for r, content in zip(results, contents):
+        if isinstance(content, str) and content:
+            text = _WS_RE.sub(" ", content).strip()
+            r["content"] = text[:MAX_CONTENT_CHARS]
+            if not r["snippet"]:
+                r["snippet"] = text[:200]
+
+    return {"query": query, "results": results}
+
+
 WEB_SEARCH_TOOL = {
     "type": "function",
     "function": {
         "name": "web_search",
         "description": (
-            "Search the web for current information. Use this when you need recent news, trends, "
-            "prices, or any information that may have changed after your training data. "
-            "Returns snippets and page content from the top results."
+            "Search the web for current information using Obscura (headless browser with JS rendering). "
+            "Use this when you need recent news, trends, prices, or any information that may have changed "
+            "after your training data. Returns snippets and page content from the top results."
         ),
         "parameters": {
             "type": "object",
