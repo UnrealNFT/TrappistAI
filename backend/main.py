@@ -3651,7 +3651,12 @@ async def agent_llm_chat(
                     return {"message": message}
 
                 # Process tool calls: only web_search is handled server-side
-                messages.append(message)
+                # Add the assistant message with tool_calls to the conversation
+                messages.append({
+                    "role": "assistant",
+                    "content": message.get("content") or "",
+                    "tool_calls": tool_calls if tool_calls else None,
+                })
                 has_web_search = False
                 for call in tool_calls:
                     fn_name = call.get("function", {}).get("name", "")
@@ -3666,6 +3671,12 @@ async def agent_llm_chat(
                                     "role": "tool",
                                     "tool_call_id": call.get("id", "call"),
                                     "content": _json.dumps(search_result, ensure_ascii=False)[:4000],
+                                })
+                            else:
+                                messages.append({
+                                    "role": "tool",
+                                    "tool_call_id": call.get("id", "call"),
+                                    "content": "No query provided.",
                                 })
                         except Exception as search_err:
                             messages.append({

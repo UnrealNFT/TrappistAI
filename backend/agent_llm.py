@@ -108,7 +108,7 @@ async def complete(payload: dict, http: Optional[httpx.AsyncClient] = None) -> d
     if not content.strip() and not calls:
         raise LLMUnavailable("empty answer")
 
-    answer = {"role": "assistant", "content": content}
+    answer = {"role": "assistant", "content": content or ""}
     if calls:
         answer["tool_calls"] = calls
     usage = body.get("usage") or {}
