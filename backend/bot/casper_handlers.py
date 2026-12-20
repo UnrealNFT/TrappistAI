@@ -73,7 +73,7 @@ LLM_AGENTS = {
         "url": None,  # stays on this bot
     },
     "trappy": {
-        "label": "🤖 Trappy (soon)",
+        "label": "🤖 Trappy",
         "desc": "Full agent: images, music, video, 3D, tokens. Pays with CSPR (x402). @GPTInu_Bot",
         "url": "https://t.me/GPTInu_Bot",
     },
@@ -114,13 +114,44 @@ async def on_llm_chosen(update: Update, context: ContextTypes.DEFAULT_TYPE):
         )
     elif key == "trappy":
         await query.edit_message_text(
-            f"🤖 <b>Trappy</b> — the full autonomous agent!\n\n"
-            "Trappy can: generate images, make music, create 3D models, make videos, "
-            "build websites, and create Casper tokens — all paid with CSPR (x402).\n\n"
-            f"👉 Go to <a href=\"{info['url']}\">@GPTInu_Bot</a> to start chatting with Trappy.",
+            f"✅ Agent: <b>{info['label']}</b>\n\n"
+            "Trappy is now active! Send me a message and I'll reply with GLM 5.3 Flash. "
+            "Each call costs $0.005 from your trappist.land credits.\n\n"
+            f"👉 For the full agent (images, music, video, 3D, tokens with CSPR/x402), go to "
+            f"<a href=\"{info['url']}\">@GPTInu_Bot</a>",
             parse_mode=ParseMode.HTML,
             disable_web_page_preview=True,
         )
+
+
+async def on_lite_img_ok(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Handle Approve button for Trappy Lite generated image."""
+    query = update.callback_query
+    chat_id = int(query.data.split(":", 1)[1])
+    await query.edit_message_reply_markup(reply_markup=None)
+    await query.answer("✅ Image approved!")
+
+
+async def on_lite_img_regen(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Handle Regenerate button for Trappy Lite generated image."""
+    query = update.callback_query
+    chat_id = int(query.data.split(":", 1)[1])
+    await query.edit_message_reply_markup(reply_markup=None)
+    await query.answer("🔄 Regenerating...")
+    # Re-run the image generation with the same prompt
+    if run_trappy_lite is not None:
+        assets = _get_lite_assets(chat_id)
+        prompt = assets.get("logo_prompt", "a logo")
+        wallet = ""
+        if USE_POSTGRES:
+            wallet = get_wallet_by_telegram_id_pg(update.effective_user.id) or ""
+        await run_trappy_lite(chat_id, f"Regenerate this image: {prompt}", context.bot, chat_id, wallet)
+
+
+def _get_lite_assets(chat_id: int) -> dict:
+    """Get Trappy Lite assets for a chat."""
+    from trappy_lite import _user_assets
+    return _user_assets.get(chat_id, {})
 
 
 async def cmd_createtoken(update: Update, context: ContextTypes.DEFAULT_TYPE):

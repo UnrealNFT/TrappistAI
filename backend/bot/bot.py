@@ -51,7 +51,7 @@ try:
     from casper_handlers import (
         cmd_createtoken, cmd_network, on_network_chosen, on_token_name, on_token_symbol,
         on_token_description, on_token_link, on_token_logo, on_token_buy, on_token_cancel,
-        cmd_llm, on_llm_chosen,
+        cmd_llm, on_llm_chosen, on_lite_img_ok, on_lite_img_regen,
     )
     CASPER_AVAILABLE = True
 except ImportError as e:
@@ -66,6 +66,23 @@ try:
 except ImportError as e:
     print(f"⚠️ Background removal not available: {e}")
     REMOVEBG_AVAILABLE = False
+
+# Import agent LLM (GLM 5.3 Flash via OpenRouter) for /llm Trappy mode
+try:
+    import agent_llm
+    print("✅ agent_llm.py imported successfully")
+except ImportError as e:
+    print(f"⚠️ agent_llm.py import failed: {e}")
+    agent_llm = None
+
+# Import Trappy Lite (agent loop with free tools, credits mode)
+try:
+    from trappy_lite import run_trappy_lite, reset_conversation as trappy_reset
+    print("✅ trappy_lite.py imported successfully")
+except ImportError as e:
+    print(f"⚠️ trappy_lite.py import failed: {e}")
+    run_trappy_lite = None
+    trappy_reset = None
 # Import crypto news search functions
 try:
     import sys
@@ -1857,6 +1874,15 @@ async def on_3d_cancel(update: Update, context) -> int:
     return ConversationHandler.END
 
 
+async def cmd_reset_trappy(update: Update, context) -> None:
+    """Reset Trappy Lite conversation memory + Groq history."""
+    uid = update.effective_user.id
+    _conv_history.pop(uid, None)
+    if trappy_reset is not None:
+        trappy_reset(uid)
+    await update.message.reply_text("🧠 Conversation reset. Fresh start!")
+
+
 # ─── /start /help ────────────────────────────────────────────────────────────
 
 async def cmd_start(update: Update, context) -> None:
@@ -2626,7 +2652,11 @@ async def on_free_message(update: Update, context) -> None:
         )
         return
 
-    msg = await update.message.reply_text("💬 Thinking…")
+    # If Trappy mode is active, don't show "💬 Thinking…" — Trappy shows its own status
+    if context.user_data.get("llm_agent") == "trappy" and run_trappy_lite is not None:
+        msg = None  # Trappy Lite will send its own status messages
+    else:
+        msg = await update.message.reply_text("💬 Thinking…")
 
     prompt_lower = prompt.lower()
     # Generic "latest news" style request (no specific coin needed)
@@ -2843,10 +2873,33 @@ async def on_free_message(update: Update, context) -> None:
         logger.warning("⚠️ News search not available (import failed)")
     
     try:
-        answer = await asyncio.get_event_loop().run_in_executor(
-            None, _groq_chat, uid, prompt, news_context, price_context
-        )
-        await msg.edit_text(f"🤖 {answer[:4000]}")
+        # Route to Trappy (GLM 5.3 Flash + agent loop) if user selected it via /llm
+        if context.user_data.get("llm_agent") == "trappy" and run_trappy_lite is not None:
+            # Check credits ($0.005 per call)
+            if USE_POSTGRES:
+                balance = get_credits_usd_pg(uid)
+                if balance["total_usd_equivalent"] < 0.005:
+                    await update.message.reply_text(
+                        "❌ Insufficient credits for Trappy ($0.005/call).\n"
+                        "Top up at trappist.land or use /llm to switch to Trappy Free (Groq)."
+                    )
+                    return
+            # Run the Trappy agent loop (GLM 5.3 Flash + all tools)
+            wallet = ""
+            if USE_POSTGRES:
+                wallet = get_wallet_by_telegram_id_pg(uid) or ""
+            answer = await run_trappy_lite(uid, prompt, context.bot, update.effective_chat.id, wallet)
+            # Deduct credits
+            if USE_POSTGRES:
+                consume_credits_usd_pg(uid, 0.005)
+            # msg is None in Trappy mode — send the answer directly
+            await update.message.reply_text(f"🤖 {answer[:4000]}")
+        else:
+            # Default: Trappy Free (Groq)
+            answer = await asyncio.get_event_loop().run_in_executor(
+                None, _groq_chat, uid, prompt, news_context, price_context
+            )
+            await msg.edit_text(f"🤖 {answer[:4000]}")
     except Exception as e:
         if "429" in str(e):
             await msg.edit_text("⏳ I'm getting a lot of requests right now — try again in a few seconds 🙏")
@@ -3925,6 +3978,9 @@ def main():
         app.add_handler(CallbackQueryHandler(on_network_chosen, pattern=r"^net:"))
         app.add_handler(CommandHandler("llm", cmd_llm))
         app.add_handler(CallbackQueryHandler(on_llm_chosen, pattern=r"^llm:"))
+    # Trappy Lite image buttons
+    app.add_handler(CallbackQueryHandler(on_lite_img_ok, pattern=r"^lite_img_ok:"))
+    app.add_handler(CallbackQueryHandler(on_lite_img_regen, pattern=r"^lite_img_regen:"))
 
     # Save/Share gallery callbacks (must be before other handlers to avoid conflicts)
     app.add_handler(CallbackQueryHandler(on_save_asset, pattern=r"^save:"))
@@ -3966,6 +4022,9 @@ def main():
     app.add_handler(CommandHandler("myid",    cmd_myid))
     app.add_handler(CommandHandler("admin",   cmd_admin))
     app.add_handler(CommandHandler("gift",    cmd_gift))
+    # Reset Trappy Lite conversation memory
+    if trappy_reset is not None:
+        app.add_handler(CommandHandler("reset",  cmd_reset_trappy))
     # Handler texte libre — doit être en DERNIER (priorité basse, le wizard /music passe avant)
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, on_free_message))
 

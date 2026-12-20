@@ -13,9 +13,9 @@ import httpx
 OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
 MODEL = os.getenv("LLM_MODEL", "")
 MAX_MESSAGES = 60
-MAX_PROMPT_CHARS = 40_000  # messages + tools together
-MAX_TOOLS = 16
-MAX_TOOLS_CHARS = 10_000
+MAX_PROMPT_CHARS = 130_000  # ~40k tokens, safe margin below break-even
+MAX_TOOLS = 30
+MAX_TOOLS_CHARS = 20_000
 MAX_OUTPUT_TOKENS = 12000  # reasoning + HTML website needs ~8-10k tokens
 DEFAULT_OUTPUT_TOKENS = 4096  # default for chat (reasoning + answer)
 
