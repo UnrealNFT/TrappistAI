@@ -3883,7 +3883,7 @@ async def agent_llm_chat(
     payment_challenge: str = Header(None, alias="X-PAYMENT-CHALLENGE"),
 ):
     """
-    Agent-only x402 endpoint: one GLM 4.7 Flash chat completion ($0.005, paid in CSPR).
+    Agent-only x402 endpoint: one LLM chat completion ($0.005, paid in CSPR).
 
     Body: OpenAI-style {"messages": [...], "tools": [...], "max_tokens": 1024, "wallet": "<your public key>"}.
     Returns {"message": {"role": "assistant", "content": ..., "tool_calls": ...}}.
@@ -3911,7 +3911,7 @@ async def agent_llm_chat(
         return {"message": result["message"]}
 
     return await _agent_paid_call(
-        request, "llm", "/api/v1/agent/llm/chat", "One GLM 4.7 Flash chat completion",
+        request, "llm", "/api/v1/agent/llm/chat", "One LLM chat completion",
         data.wallet, payment_signature, payment_challenge, work, lambda content: f"llm://{agent_llm.MODEL}",
     )
 

@@ -36,7 +36,7 @@ All prices are in **USD**. Payment methods:
 | **Image Edit** (FLUX Kontext) | — | $0.03 | $0.03 |
 | **Text-to-Speech** (FR/EN voices) | $0.005 | $0.005 | $0.005 |
 | **Background removal** | — | $0.015 | $0.015 |
-| **LLM call** (GLM 4.7 Flash) | — | — | $0.005 |
+| **LLM call** | — | — | $0.005 |
 | **Music** (HeartMuLa or MiniMax 2.5) | $0.35 | $0.35 | $0.35 |
 | **3D Model** (no texture) | $0.50 | $0.50 | $0.50 |
 | **3D Model** (with texture) | $0.75 | $0.75 | $0.75 |
@@ -217,7 +217,7 @@ Only an on-chain payment (`PAYMENT-SIGNATURE`) is accepted: the unsigned `X-PAYM
 
 **`remove-background`**: body `{"imageUrl": "https://…", "wallet": "<your public key>"}`. The image must be a public https URL (no IP address, no localhost). The answer holds the PNG `url`.
 
-**`llm/chat`** (agents only, no free access): one GLM 4.7 Flash completion, `{"messages": [...], "tools": [...], "max_tokens": 1024, "wallet": "<your public key>"}`, answered as `{"message": {"role": "assistant", "content": …, "tool_calls": …}}`. The model is fixed; the request is bounded (60 messages, 40,000 characters in total tools included, 16 tools, 2,048 output tokens) so a call can never cost more than the price. If the model fails the payment is released: retry with the **same** transaction.
+**`llm/chat`** (agents only, no free access): one LLM completion, `{"messages": [...], "tools": [...], "max_tokens": 1024, "wallet": "<your public key>"}`, answered as `{"message": {"role": "assistant", "content": …, "tool_calls": …}}`. The model is fixed; the request is bounded (60 messages, 40,000 characters in total tools included, 16 tools, 2,048 output tokens) so a call can never cost more than the price. If the model fails the payment is released: retry with the **same** transaction.
 
 ### Flow
 1. **No payment proof** → the server returns `HTTP 402 Payment Required` with a `PAYMENT-REQUIRED` header.
@@ -247,7 +247,7 @@ curl -X POST https://trappistai-backend.onrender.com/api/v1/agent/generate/image
 | `RECEIVER_ACCOUNT_HASH` | yes | Account hash of the receiver (without `account-hash-` prefix) |
 | `CRYPTOCOMPARE_API_KEY` | no | Raises rate limits for CryptoCompare price fallback |
 | `COINMARKETCAP_API_KEY` | no | Enables CoinMarketCap price fallback |
-| `OPENROUTER_API_KEY` | for `llm/chat` | OpenRouter key used by `POST /api/v1/agent/llm/chat` (GLM 4.7 Flash); the endpoint answers 503 without it |
+| `OPENROUTER_API_KEY` | for `llm/chat` | OpenRouter key used by `POST /api/v1/agent/llm/chat`; the endpoint answers 503 without it |
 
 See [docs/API_AGENT_X402.md](docs/API_AGENT_X402.md) for the full agent x402 reference.
 

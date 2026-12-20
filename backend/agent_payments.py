@@ -115,7 +115,7 @@ CASPER_RPC_FALLBACKS = [
 #   image : FLUX Schnell              -> $0.003/run
 #   tts   : Edge-TTS (Microsoft)      -> free (infra only)
 #   remove_bg: WaveSpeed bg remover   -> $0.004/run
-#   llm   : GLM 4.7 Flash (OpenRouter)-> ~$0.0605/M in, $0.40/M out
+#   llm   : OpenRouter -> ~$0.0605/M in, $0.40/M out
 #   music : HeartMuLa / MiniMax 2.5   -> $0.10 / $0.15 per run
 #   3d    : Hunyuan v3.1 / Tripo v2.5 -> $0.10-0.27 / $0.36 per run
 #   video : Seedance v1.5 Pro fast    -> ~$0.36 (5s) up to $0.72 (10s+audio)
@@ -129,7 +129,7 @@ AGENT_PRICING_USD: Dict[str, float] = {
     "video": 0.50,  # base 5s block — actual price is dynamic, see get_video_price_usd()
     "tts": 0.005,
     "remove_bg": 0.015,  # WaveSpeed image-background-remover costs ~$0.004
-    "llm": 0.005,  # one GLM 4.7 Flash completion, capped below $0.0035 of OpenRouter cost (see agent_llm.py)
+    "llm": 0.005,  # one LLM completion, capped below $0.0035 of OpenRouter cost (see agent_llm.py)
     # Service fee of POST /api/v1/agent/create-token on mainnet (0 disables the fee)
     "token": float(os.getenv("CREATE_TOKEN_FEE_USD", "0.10")),
 }

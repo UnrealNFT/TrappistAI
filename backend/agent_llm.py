@@ -1,4 +1,4 @@
-"""LLM for paying agents (x402): GLM 4.7 Flash through OpenRouter, one flat price per call.
+"""LLM for paying agents (x402): one flat price per call through OpenRouter.
 
 The price is flat, so the request is bounded: a fixed model (the agent cannot ask for a dearer one) and a cap on the
 whole input (messages and tools together) and on the answer length. Even for text that costs one token per character,
@@ -11,12 +11,12 @@ from typing import Optional
 import httpx
 
 OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
-MODEL = "z-ai/glm-4.7-flash"
+MODEL = os.getenv("LLM_MODEL", "")
 MAX_MESSAGES = 60
 MAX_PROMPT_CHARS = 40_000  # messages + tools together
 MAX_TOOLS = 16
 MAX_TOOLS_CHARS = 10_000
-MAX_OUTPUT_TOKENS = 12000  # GLM 4.7 Flash: reasoning + HTML website needs ~8-10k tokens
+MAX_OUTPUT_TOKENS = 12000  # reasoning + HTML website needs ~8-10k tokens
 DEFAULT_OUTPUT_TOKENS = 4096  # default for chat (reasoning + answer)
 
 _ROLES = {"system", "user", "assistant", "tool"}
@@ -28,7 +28,7 @@ class LLMUnavailable(Exception):
 
 
 def is_configured() -> bool:
-    return bool(os.getenv("OPENROUTER_API_KEY", "").strip())
+    return bool(os.getenv("OPENROUTER_API_KEY", "").strip()) and bool(MODEL)
 
 
 def _clean_message(raw) -> dict:
@@ -106,7 +106,7 @@ async def complete(payload: dict, http: Optional[httpx.AsyncClient] = None) -> d
     message = choice.get("message") or {}
     content, calls = message.get("content") or "", message.get("tool_calls") or []
     reasoning = message.get("reasoning") or ""
-    # GLM 4.7 Flash uses reasoning tokens before answering — if content is empty but reasoning exists,
+    # Some models use reasoning tokens before answering — if content is empty but reasoning exists,
     # it means the model ran out of tokens during reasoning (finish_reason: "length")
     if not content.strip() and not calls:
         if reasoning:
