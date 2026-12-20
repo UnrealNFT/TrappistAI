@@ -1,4 +1,4 @@
-"""Paid agent endpoints: remove-background and llm/chat, plus the forged payment-proof regression."""
+"""Paid agent endpoints: remove-background, plus the forged payment-proof regression."""
 import asyncio
 import base64
 import json
@@ -74,7 +74,6 @@ def forged_gate_headers(path):
     ("/api/v1/agent/tts", {"text": "free speech"}),
     ("/api/v1/agent/generate/music", {"lyrics": "free"}),
     ("/api/v1/agent/remove-background", {"imageUrl": CAT}),
-    ("/api/v1/agent/llm/chat", {"messages": [{"role": "user", "content": "hi"}]}),
 ])
 def test_a_forged_gate_proof_does_not_pay(api, path, body):
     generated = []
@@ -148,56 +147,8 @@ def test_the_image_url_of_3d_and_video_must_be_a_public_https_url(api, path, bod
     assert post(api, path, body, PROOF).status_code == 400 and api.state["settlements"] == 0
 
 
-# --- llm ---------------------------------------------------------------------------------------------------
+# --- agent_llm (module still used by Trappy, just not sold via x402 anymore) ------------------------------
 MESSAGES = [{"role": "system", "content": "be brief"}, {"role": "user", "content": "hi"}]
-
-
-def test_llm_costs_half_a_cent(api):
-    response = post(api, "/api/v1/agent/llm/chat", {"messages": MESSAGES})
-    assert response.status_code == 402 and decode_challenge(response)["extra"]["usdPrice"] == "0.005"
-
-
-def test_llm_needs_the_openrouter_key(api, monkeypatch):
-    monkeypatch.delenv("OPENROUTER_API_KEY")
-    assert post(api, "/api/v1/agent/llm/chat", {"messages": MESSAGES}).status_code == 503
-
-
-def test_llm_refuses_an_oversized_request_before_any_payment(api):
-    huge = [{"role": "user", "content": "x" * (agent_llm.MAX_PROMPT_CHARS + 1)}]
-    response = post(api, "/api/v1/agent/llm/chat", {"messages": huge}, PROOF)
-    assert response.status_code == 400 and api.state["settlements"] == 0
-
-
-def test_the_tools_count_in_the_size_limit():
-    tools = [{"type": "function", "function": {"name": "f", "description": "d" * 9000}}]
-    almost = [{"role": "user", "content": "x" * (agent_llm.MAX_PROMPT_CHARS - 9000)}]
-    with pytest.raises(ValueError, match="too long"):
-        agent_llm.build_payload(almost, tools=tools)
-
-
-def test_llm_answers_after_payment_with_the_fixed_model(api):
-    sent = []
-
-    async def complete(payload, http=None):
-        sent.append(payload)
-        return {"message": {"role": "assistant", "content": "hello"}, "finishReason": "stop", "usage": {}}
-
-    api.monkeypatch.setattr(agent_llm, "complete", complete)
-    response = post(api, "/api/v1/agent/llm/chat", {"messages": MESSAGES, "model": "expensive/model", "max_tokens": 99999}, PROOF)
-    assert response.status_code == 200 and response.json()["message"]["content"] == "hello"
-    assert sent[0]["model"] == agent_llm.MODEL and sent[0]["max_tokens"] == agent_llm.MAX_OUTPUT_TOKENS
-
-
-def test_llm_failure_releases_the_payment(api):
-    async def complete(payload, http=None):
-        raise agent_llm.LLMUnavailable("upstream error 500")
-
-    api.monkeypatch.setattr(agent_llm, "complete", complete)
-    response = post(api, "/api/v1/agent/llm/chat", {"messages": MESSAGES}, PROOF)
-    assert response.status_code == 502 and api.state["failed"]
-
-
-# --- agent_llm ---------------------------------------------------------------------------------------------
 @pytest.mark.parametrize("messages", [
     [], "hi", [{"role": "root", "content": "x"}], [{"role": "user", "content": ["image"]}], [{"role": "user"}],
     [{"role": "user", "content": "x"}] * (agent_llm.MAX_MESSAGES + 1),

@@ -35,7 +35,7 @@ import r2_storage
 import tts
 import casper_webhook  # Casper token creation notification (/api/webhook/token-created)
 import agent_token  # Agent API to create a Casper token (/api/v1/agent/create-token)
-import agent_llm  # Agent x402 LLM (/api/v1/agent/llm/chat)
+import agent_payments  # x402 payment verification for agent endpoints
 import agent_payments  # x402 payments to creator wallets
 import background_removal  # Agent x402 + bot background removal
 import payment_verification  # strict on-chain check shared by every credit purchase
@@ -325,13 +325,6 @@ class AgentTTSRequest(BaseModel):
 
 class AgentRemoveBackgroundRequest(BaseModel):
     imageUrl: str
-    wallet: str
-
-class AgentLLMRequest(BaseModel):
-    messages: list  # OpenAI chat format: {"role": "system|user|assistant|tool", "content": "..."}
-    tools: Optional[list] = None  # OpenAI function tools (optional)
-    max_tokens: Optional[int] = None
-    temperature: Optional[float] = None
     wallet: str
 
 class AgentGenerateMusicRequest(BaseModel):
@@ -3871,48 +3864,6 @@ async def agent_remove_background(
     return await _agent_paid_call(
         request, "remove_bg", "/api/v1/agent/remove-background", "Remove the background of an image",
         data.wallet, payment_signature, payment_challenge, work, lambda content: content["url"],
-    )
-
-
-@app.post("/api/v1/agent/llm/chat")
-@limiter.limit("30/minute")
-async def agent_llm_chat(
-    request: Request,
-    data: AgentLLMRequest,
-    payment_signature: str = Header(None, alias="PAYMENT-SIGNATURE"),
-    payment_challenge: str = Header(None, alias="X-PAYMENT-CHALLENGE"),
-):
-    """
-    Agent-only x402 endpoint: one LLM chat completion ($0.005, paid in CSPR).
-
-    Body: OpenAI-style {"messages": [...], "tools": [...], "max_tokens": 1024, "wallet": "<your public key>"}.
-    Returns {"message": {"role": "assistant", "content": ..., "tool_calls": ...}}.
-
-    Simple. Returns {"message": {"role": "assistant", "content": ..., "tool_calls": ...}}.
-
-    The caller (Trappy) handles the tool-calling loop locally: this endpoint just runs one completion."
-    """
-    if not agent_llm.is_configured():
-        raise HTTPException(status_code=503, detail="LLM service not configured")
-    try:
-        payload = agent_llm.build_payload(data.messages, data.tools, data.max_tokens, data.temperature)
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
-
-    async def work():
-        """One LLM completion — no web_search loop (the caller handles tools locally)."""
-        result = await agent_llm.complete({
-            "model": payload["model"],
-            "messages": payload["messages"],
-            "max_tokens": payload["max_tokens"],
-            "tools": payload.get("tools") or [],
-            "tool_choice": "auto",
-        })
-        return {"message": result["message"]}
-
-    return await _agent_paid_call(
-        request, "llm", "/api/v1/agent/llm/chat", "One LLM chat completion",
-        data.wallet, payment_signature, payment_challenge, work, lambda content: f"llm://{agent_llm.MODEL}",
     )
 
 
