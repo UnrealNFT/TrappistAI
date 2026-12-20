@@ -145,10 +145,6 @@ class Agent:
         if assets:
             assets_str = "; ".join(f"{k}: {v}" for k, v in assets.items())
             messages.append({"role": "system", "content": f"Current assets in this conversation: {assets_str}. Use these URLs when writing a website. Do NOT regenerate assets that already exist — use list_assets to check."})
-        # Inject the published website URL so the LLM uses it for tokens instead of trappist.land
-        site = self.toolbox.sites.load(chat_id)
-        if site is not None and site.url:
-            messages.append({"role": "system", "content": f"A website was published in this conversation at {site.url}. When creating a token, use THIS URL as the project link — do NOT use trappist.land or any other default."})
         messages.append({"role": "user", "content": text})
         return await self._run_loop(messages, chat_id, user_id, chat)
 
@@ -164,9 +160,6 @@ class Agent:
         if assets:
             assets_str = "; ".join(f"{k}: {v}" for k, v in assets.items())
             messages.append({"role": "system", "content": f"Current assets in this conversation: {assets_str}. Use these URLs when writing a website. Do NOT regenerate assets that already exist — use list_assets to check."})
-        site = self.toolbox.sites.load(chat_id)
-        if site is not None and site.url:
-            messages.append({"role": "system", "content": f"A website was published in this conversation at {site.url}. When creating a token, use THIS URL as the project link — do NOT use trappist.land or any other default."})
         with open(img_path, "rb") as f:
             img_b64 = _b64.b64encode(f.read()).decode()
         messages.append({"role": "user", "content": [
