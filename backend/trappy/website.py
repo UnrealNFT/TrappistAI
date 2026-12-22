@@ -27,6 +27,11 @@ WRITER_PROMPT = """You are a web designer. You write ONE complete, self-containe
 Rules:
 - Output ONLY the HTML document, starting with <!DOCTYPE html>. No explanation, no Markdown fence.
 - All CSS goes in one <style> tag. NO JavaScript at all (no <script>, no inline on* handlers).
+- NEVER use placeholders. NEVER write "..." or "..." or "content here" or "<style>...</style>".
+  You MUST write the COMPLETE CSS — every property, every value, hundreds of lines if needed.
+  A <style> tag with "..." inside is a FAILURE. Write the real CSS from <style> to </style>.
+- NEVER use /tmp/ paths for images. Only use full https:// URLs that appear in the request.
+  If you don't have an https URL for an image, omit the image — do NOT use a local path.
 - Responsive (mobile first), modern, with a strong visual identity that matches the theme of the request.
 - Use only image and link URLs that appear in the request. Never invent addresses, prices, partnerships or promises.
 - Do not load fonts, scripts or styles from other websites: use system fonts and CSS gradients.
