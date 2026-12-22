@@ -267,6 +267,10 @@ def consume_credits_usd_pg(telegram_user_id: int, amount_usd: float, admin_usern
     1. Deduct from credits_usd first
     2. Fall back to tokens (1 token = $0.01)
     
+    Finds the user by telegram_user_id (direct) or via telegram_verification
+    (wallet linked but not synced). Uses wallet_address for UPDATEs so it
+    works in both cases.
+    
     Admin users (by telegram_username match) always pass without consuming.
     
     Returns dict: {
@@ -307,12 +311,26 @@ def consume_credits_usd_pg(telegram_user_id: int, amount_usd: float, admin_usern
                             "cost_breakdown": {"usd_consumed": 0.0, "tokens_consumed": 0}
                         }
                 
-                # Get current balance
+                # Get current balance + wallet_address
+                # Try direct telegram_user_id first, then fallback to telegram_verification
                 cur.execute(
-                    "SELECT COALESCE(credits_usd, 0.0), COALESCE(tokens, 0) FROM users WHERE telegram_user_id = %s",
+                    "SELECT wallet_address, COALESCE(credits_usd, 0.0), COALESCE(tokens, 0) "
+                    "FROM users WHERE telegram_user_id = %s",
                     (telegram_user_id,)
                 )
                 result = cur.fetchone()
+                
+                if not result:
+                    # Fallback: find user via telegram_verification (wallet linked but not synced)
+                    cur.execute(
+                        """SELECT u.wallet_address, COALESCE(u.credits_usd, 0.0), COALESCE(u.tokens, 0)
+                           FROM users u
+                           INNER JOIN telegram_verification tv ON u.wallet_address = tv.wallet_address
+                           WHERE tv.verified = TRUE AND tv.telegram_user_id = %s
+                           LIMIT 1""",
+                        (telegram_user_id,)
+                    )
+                    result = cur.fetchone()
                 
                 if not result:
                     return {
@@ -323,15 +341,15 @@ def consume_credits_usd_pg(telegram_user_id: int, amount_usd: float, admin_usern
                         "cost_breakdown": {"usd_consumed": 0.0, "tokens_consumed": 0}
                     }
                 
-                credits_usd, tokens = float(result[0]), int(result[1])
+                wallet_address, credits_usd, tokens = result[0], float(result[1]), int(result[2])
                 usd_consumed = 0.0
                 tokens_consumed = 0
                 
                 # Priority 1: Deduct from credits_usd
                 if credits_usd >= amount_usd:
                     cur.execute(
-                        "UPDATE users SET credits_usd = credits_usd - %s WHERE telegram_user_id = %s",
-                        (amount_usd, telegram_user_id)
+                        "UPDATE users SET credits_usd = credits_usd - %s WHERE wallet_address = %s",
+                        (amount_usd, wallet_address)
                     )
                     usd_consumed = amount_usd
                     remaining_cost = 0.0
@@ -339,8 +357,8 @@ def consume_credits_usd_pg(telegram_user_id: int, amount_usd: float, admin_usern
                     # Deduct all USD credits
                     if credits_usd > 0:
                         cur.execute(
-                            "UPDATE users SET credits_usd = 0 WHERE telegram_user_id = %s",
-                            (telegram_user_id,)
+                            "UPDATE users SET credits_usd = 0 WHERE wallet_address = %s",
+                            (wallet_address,)
                         )
                         usd_consumed = credits_usd
                     
@@ -350,8 +368,8 @@ def consume_credits_usd_pg(telegram_user_id: int, amount_usd: float, admin_usern
                     
                     if tokens >= tokens_needed:
                         cur.execute(
-                            "UPDATE users SET tokens = tokens - %s WHERE telegram_user_id = %s",
-                            (tokens_needed, telegram_user_id)
+                            "UPDATE users SET tokens = tokens - %s WHERE wallet_address = %s",
+                            (tokens_needed, wallet_address)
                         )
                         tokens_consumed = tokens_needed
                         remaining_cost = 0.0
@@ -360,7 +378,7 @@ def consume_credits_usd_pg(telegram_user_id: int, amount_usd: float, admin_usern
                         conn.commit()
                         return {
                             "success": False,
-                            "message": f"Insufficient balance: need ${amount_usd:.2f}, have ${(credits_usd + tokens*0.01):.2f}",
+                            "message": f"Insufficient balance: need ${amount_usd:.3f}, have ${(credits_usd + tokens*0.01):.3f}",
                             "credits_usd_remaining": float(credits_usd),
                             "tokens_remaining": int(tokens),
                             "cost_breakdown": {"usd_consumed": 0.0, "tokens_consumed": 0}
@@ -370,13 +388,13 @@ def consume_credits_usd_pg(telegram_user_id: int, amount_usd: float, admin_usern
                 
                 # Get updated balance
                 cur.execute(
-                    "SELECT COALESCE(credits_usd, 0.0), COALESCE(tokens, 0) FROM users WHERE telegram_user_id = %s",
-                    (telegram_user_id,)
+                    "SELECT COALESCE(credits_usd, 0.0), COALESCE(tokens, 0) FROM users WHERE wallet_address = %s",
+                    (wallet_address,)
                 )
                 updated = cur.fetchone()
                 updated_usd, updated_tokens = updated if updated else (0.0, 0)
                 
-                print(f"✅ Consumed ${usd_consumed:.2f} USD + {tokens_consumed} tokens from user {telegram_user_id}")
+                print(f"✅ Consumed ${usd_consumed:.3f} USD + {tokens_consumed} tokens from user {telegram_user_id} (wallet {wallet_address[:10]}...)")
                 
                 return {
                     "success": True,
