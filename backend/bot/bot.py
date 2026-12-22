@@ -51,7 +51,7 @@ try:
     from casper_handlers import (
         cmd_createtoken, cmd_network, on_network_chosen, on_token_name, on_token_symbol,
         on_token_description, on_token_link, on_token_logo, on_token_buy, on_token_cancel,
-        cmd_llm, on_llm_chosen, on_lite_img_ok, on_lite_img_regen,
+        cmd_llm, on_llm_chosen,
     )
     CASPER_AVAILABLE = True
 except ImportError as e:
@@ -77,12 +77,13 @@ except ImportError as e:
 
 # Import Trappy Credit (agent loop with free tools, credits mode)
 try:
-    from trappy_credit import run_trappy_credit, reset_conversation as trappy_reset
+    from trappy_credit import run_trappy_credit, reset_conversation as trappy_reset, on_credit_callback
     print("✅ trappy_credit.py imported successfully")
 except ImportError as e:
     print(f"⚠️ trappy_credit.py import failed: {e}")
     run_trappy_credit = None
     trappy_reset = None
+    on_credit_callback = None
 # Import crypto news search functions
 try:
     import sys
@@ -3978,9 +3979,9 @@ def main():
         app.add_handler(CallbackQueryHandler(on_network_chosen, pattern=r"^net:"))
         app.add_handler(CommandHandler("llm", cmd_llm))
         app.add_handler(CallbackQueryHandler(on_llm_chosen, pattern=r"^llm:"))
-    # Trappy Credit image buttons
-    app.add_handler(CallbackQueryHandler(on_lite_img_ok, pattern=r"^lite_img_ok:"))
-    app.add_handler(CallbackQueryHandler(on_lite_img_regen, pattern=r"^lite_img_regen:"))
+    # Trappy Credit callback buttons (logo_ok, logo_regen, site_ok, site_regen, site_pub, no)
+    if on_credit_callback is not None:
+        app.add_handler(CallbackQueryHandler(on_credit_callback, pattern=r"^(logo_ok|logo_regen|site_ok|site_regen|site_pub|no):"))
 
     # Save/Share gallery callbacks (must be before other handlers to avoid conflicts)
     app.add_handler(CallbackQueryHandler(on_save_asset, pattern=r"^save:"))

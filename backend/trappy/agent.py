@@ -127,10 +127,11 @@ SYSTEM_PROMPT = os.getenv("TRAPPY_SYSTEM_PROMPT") or _DEFAULT_SYSTEM_PROMPT
 
 
 class Agent:
-    def __init__(self, llm: LLM, toolbox: Toolbox, memory: Memory):
+    def __init__(self, llm: LLM, toolbox: Toolbox, memory: Memory, tools: list | None = None):
         self.llm = llm
         self.toolbox = toolbox
         self.memory = memory
+        self.tools = tools if tools is not None else TOOLS
 
     async def handle(self, text: str, *, chat_id: int, user_id: int, chat: Chat) -> str:
         """Process one user message and return the final answer"""
@@ -175,12 +176,12 @@ class Agent:
         for step in range(MAX_STEPS):
             if hasattr(chat, 'status'):
                 await chat.status(f"Thinking… (step {step + 1}/{MAX_STEPS})")
-            reply = await self.llm.chat(prepare_messages(messages), TOOLS)
+            reply = await self.llm.chat(prepare_messages(messages), self.tools)
             # Retry on empty answer (some models sometimes return empty)
             if not reply.get("content", "").strip() and not reply.get("tool_calls"):
                 log.warning("Empty answer at step %d, retrying…", step + 1)
                 messages.append(_assistant_entry(reply))
-                reply2 = await self.llm.chat(prepare_messages(messages), TOOLS)
+                reply2 = await self.llm.chat(prepare_messages(messages), self.tools)
                 if reply2.get("content", "").strip() or reply2.get("tool_calls"):
                     reply = reply2
                 else:
@@ -240,14 +241,14 @@ class Agent:
         else:
             answer = "I did too many steps in a row. Tell me what you want next."
 
-        self.memory.save(chat_id, messages, tools_chars=len(json.dumps(TOOLS, ensure_ascii=False)))
+        self.memory.save(chat_id, messages, tools_chars=len(json.dumps(self.tools, ensure_ascii=False)))
         return answer
 
     def remember(self, chat_id: int, note: str) -> None:
         """Add something that happened outside the conversation (a confirmed creation) to the memory"""
         messages = self.memory.load(chat_id)
         messages.append({"role": "assistant", "content": note})
-        self.memory.save(chat_id, messages, tools_chars=len(json.dumps(TOOLS, ensure_ascii=False)))
+        self.memory.save(chat_id, messages, tools_chars=len(json.dumps(self.tools, ensure_ascii=False)))
 
 
 def _assistant_entry(reply: dict) -> dict:
