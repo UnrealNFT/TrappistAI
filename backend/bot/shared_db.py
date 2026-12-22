@@ -217,6 +217,7 @@ def get_credits_usd_pg(telegram_user_id: int) -> dict:
                     SELECT COALESCE(credits_usd, 0.0), COALESCE(tokens, 0)
                     FROM users 
                     WHERE telegram_user_id = %s
+                    ORDER BY credits_usd DESC, updated_at DESC
                     LIMIT 1
                 """, (telegram_user_id,))
                 result = cur.fetchone()
@@ -233,6 +234,7 @@ def get_credits_usd_pg(telegram_user_id: int) -> dict:
                         FROM users u
                         INNER JOIN telegram_verification tv ON u.wallet_address = tv.wallet_address
                         WHERE tv.verified = TRUE AND tv.telegram_user_id = %s
+                        ORDER BY u.credits_usd DESC, u.updated_at DESC
                         LIMIT 1
                     """, (telegram_user_id,))
                     result = cur.fetchone()
@@ -313,9 +315,12 @@ def consume_credits_usd_pg(telegram_user_id: int, amount_usd: float, admin_usern
                 
                 # Get current balance + wallet_address
                 # Try direct telegram_user_id first, then fallback to telegram_verification
+                # ORDER BY credits_usd DESC to always pick the wallet with the most credits
+                # (in case of duplicate rows with the same telegram_user_id)
                 cur.execute(
                     "SELECT wallet_address, COALESCE(credits_usd, 0.0), COALESCE(tokens, 0) "
-                    "FROM users WHERE telegram_user_id = %s",
+                    "FROM users WHERE telegram_user_id = %s "
+                    "ORDER BY credits_usd DESC, updated_at DESC LIMIT 1",
                     (telegram_user_id,)
                 )
                 result = cur.fetchone()
@@ -327,6 +332,7 @@ def consume_credits_usd_pg(telegram_user_id: int, amount_usd: float, admin_usern
                            FROM users u
                            INNER JOIN telegram_verification tv ON u.wallet_address = tv.wallet_address
                            WHERE tv.verified = TRUE AND tv.telegram_user_id = %s
+                           ORDER BY u.credits_usd DESC, u.updated_at DESC
                            LIMIT 1""",
                         (telegram_user_id,)
                     )
