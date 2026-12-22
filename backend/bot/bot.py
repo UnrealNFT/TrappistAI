@@ -1057,7 +1057,7 @@ async def _generate_and_send(update: Update, context) -> int:
         # Insufficient balance
         balance = get_credits_usd(uid)
         await update.effective_message.reply_text(
-            f"❌ *${cost_usd:.2f} USD required to generate {model_name} song* — Balance: `${balance['total_usd_equivalent']:.2f}`\n"
+            f"❌ *${cost_usd:.3f} USD required to generate {model_name} song* — Balance: `${balance['total_usd_equivalent']:.3f}`\n"
             "💰 Use `/topup` to buy more.",
             parse_mode=ParseMode.MARKDOWN,
         )
@@ -1149,7 +1149,7 @@ async def _generate_and_send(update: Update, context) -> int:
             # Refund USD credits — generation definitively failed
             try:
                 add_credits_usd(uid, cost_usd)
-                refund_note = f"\n💰 Your ${cost_usd:.2f} USD credit has been refunded."
+                refund_note = f"\n💰 Your ${cost_usd:.3f} USD credit has been refunded."
             except Exception as refund_err:
                 logger.error("Music refund failed: %s", refund_err)
                 refund_note = "\n⚠️ Refund failed — contact admin with the Task ID."
@@ -1168,7 +1168,7 @@ async def _generate_and_send(update: Update, context) -> int:
         # Refund USD credits on hard failure
         try:
             add_credits_usd(uid, cost_usd)
-            refund_note = f"\n💰 Your ${cost_usd:.2f} USD credit has been refunded."
+            refund_note = f"\n💰 Your ${cost_usd:.3f} USD credit has been refunded."
         except Exception as refund_err:
             logger.error("Music refund failed: %s", refund_err)
             refund_note = "\n⚠️ Refund failed — contact admin."
@@ -1265,7 +1265,7 @@ async def on_quality_choice(update: Update, context) -> int:
     model_name = "HeartMuLa" if quality == "hm" else "MiniMax 2.5 HD"
     cost_usd = BOT_GENERATION_PRICES_USD["music"]  # $0.35 for all models
     await q.edit_message_text(
-        f"✅ *{model_name}* selected (${cost_usd:.2f} USD)\n\n"
+        f"✅ *{model_name}* selected (${cost_usd:.3f} USD)\n\n"
         "🥁 *Step 2/4 — Pick a genre* — or *type your own beat*:\n"
         "_(ex: dark trap, egyptian flute, 90 bpm, female vocals)_",
         reply_markup=_kb_styles(),
@@ -1498,7 +1498,7 @@ async def cmd_image(update: Update, context) -> None:
         # Insufficient balance
         balance = get_credits_usd(uid)
         await update.message.reply_text(
-            f"❌ *Insufficient credits* — Balance: `${balance['total_usd_equivalent']:.2f}` USD\n"
+            f"❌ *Insufficient credits* — Balance: `${balance['total_usd_equivalent']:.3f}` USD\n"
             f"💰 Use `/topup` to buy more credits.",
             parse_mode=ParseMode.MARKDOWN,
         )
@@ -1527,7 +1527,7 @@ async def cmd_image(update: Update, context) -> None:
         # Refund the USD credits on failure
         try:
             add_credits_usd(uid, cost_usd)
-            refund_note = f"\n💰 Your ${cost_usd:.2f} USD credit has been refunded."
+            refund_note = f"\n💰 Your ${cost_usd:.3f} USD credit has been refunded."
         except Exception as refund_err:
             logger.error("Image refund failed: %s", refund_err)
             refund_note = "\n⚠️ Refund failed — contact admin."
@@ -1620,13 +1620,13 @@ async def _do_edit_image(update: Update, context, source, prompt: str) -> None:
     if not consumption_result["success"]:
         balance = get_credits_usd(uid)
         await update.message.reply_text(
-            f"❌ *Insufficient credits* — Balance: `${balance['total_usd_equivalent']:.2f}` USD\n"
+            f"❌ *Insufficient credits* — Balance: `${balance['total_usd_equivalent']:.3f}` USD\n"
             f"💰 Use `/topup` to buy more credits.",
             parse_mode=ParseMode.MARKDOWN,
         )
         return
 
-    msg = await update.message.reply_text(f"⏳ Editing image with FLUX Kontext Dev… _(${cost_usd:.2f} USD)_", parse_mode=ParseMode.MARKDOWN)
+    msg = await update.message.reply_text(f"⏳ Editing image with FLUX Kontext Dev… _(${cost_usd:.3f} USD)_", parse_mode=ParseMode.MARKDOWN)
     try:
         source_url = await _stage_image(context, source.file_id)
         url = await asyncio.get_event_loop().run_in_executor(
@@ -1646,7 +1646,7 @@ async def _do_edit_image(update: Update, context, source, prompt: str) -> None:
         logger.error("EditImage error: %s", e)
         try:
             add_credits_usd(uid, cost_usd)
-            refund_note = f"\n💰 Your ${cost_usd:.2f} USD credit has been refunded."
+            refund_note = f"\n💰 Your ${cost_usd:.3f} USD credit has been refunded."
         except Exception:
             refund_note = "\n⚠️ Refund failed — contact admin."
         reason = str(e) if isinstance(e, ValueError) else "the service is unavailable, try again later"
@@ -1770,7 +1770,7 @@ async def on_3d_quality(update: Update, context) -> int:
     if not consumption_result["success"]:
         # Insufficient balance
         balance = get_credits_usd(uid)
-        await q.answer(f"❌ ${cost_usd:.2f} USD required (balance: ${balance['total_usd_equivalent']:.2f})", show_alert=True)
+        await q.answer(f"❌ ${cost_usd:.3f} USD required (balance: ${balance['total_usd_equivalent']:.3f})", show_alert=True)
         return S_3D_QUALITY
     
     try:
@@ -1801,7 +1801,7 @@ async def on_3d_quality(update: Update, context) -> int:
             # Refund USD credits on definitive timeout
             try:
                 add_credits_usd(uid, cost_usd)
-                refund_note = f"\n💰 Your ${cost_usd:.2f} USD credit has been refunded."
+                refund_note = f"\n💰 Your ${cost_usd:.3f} USD credit has been refunded."
             except Exception as refund_err:
                 logger.error("3D refund failed: %s", refund_err)
                 refund_note = "\n⚠️ Refund failed — contact admin with the Task ID."
@@ -1809,7 +1809,7 @@ async def on_3d_quality(update: Update, context) -> int:
                 f"❌ *3D generation timed out*\n\n"
                 f"⚠️ The model may still be generating on WaveSpeed.\n"
                 f"🆔 Task ID: `{e.task_id}`\n\n"
-                f"💰 Your ${cost_usd:.2f} USD credit has been refunded.{refund_note}",
+                f"💰 Your ${cost_usd:.3f} USD credit has been refunded.{refund_note}",
                 parse_mode=ParseMode.MARKDOWN,
             )
             context.user_data.clear()
@@ -1819,7 +1819,7 @@ async def on_3d_quality(update: Update, context) -> int:
         # Refund USD credits on hard failure
         try:
             add_credits_usd(uid, cost_usd)
-            refund_note = f"\n💰 Your ${cost_usd:.2f} USD credit has been refunded."
+            refund_note = f"\n💰 Your ${cost_usd:.3f} USD credit has been refunded."
         except Exception as refund_err:
             logger.error("3D refund failed: %s", refund_err)
             refund_note = "\n⚠️ Refund failed — contact admin."
@@ -1902,7 +1902,7 @@ async def cmd_start(update: Update, context) -> None:
         bonus = "\n\n💬 Free chat available — */topup* to get credits"
     else:
         balance = get_credits_usd(uid)
-        bonus = f"\n\n💰 Your balance: `${balance['total_usd_equivalent']:.2f}` USD"
+        bonus = f"\n\n💰 Your balance: `${balance['total_usd_equivalent']:.3f}` USD"
     await update.message.reply_text(
         "🎨 *TrappistAI* — AI Images & Music\n\n"
         "*Generation:*\n"
@@ -2295,11 +2295,11 @@ async def cmd_balance(update: Update, context) -> None:
     uid = update.effective_user.id
     balance = get_credits_usd(uid)
     await update.message.reply_text(
-        f"💰 *Your TrappistAI balance:* `${balance['total_usd_equivalent']:.2f} USD`\n\n"
+        f"💰 *Your TrappistAI balance:* `${balance['total_usd_equivalent']:.3f} USD`\n\n"
         "🖼 Image = $0.01\n"
         "🎵 Music = $0.35\n"
         "🧊 3D = $0.50-$0.75\n"
-        "💬 Chat = *free* (Ollama local)\n\n"
+        "🤖 Trappy Chat = $0.005/call\n\n"
         "_/topup to buy more credits_",
         parse_mode=ParseMode.MARKDOWN,
     )
@@ -2309,7 +2309,7 @@ async def cmd_topup(update: Update, context) -> None:
     uid = update.effective_user.id
     balance = get_credits_usd(uid)
     await update.message.reply_text(
-        f"💵 <b>Current balance:</b> <code>${balance['total_usd_equivalent']:.2f} USD</code>\n\n"
+        f"💵 <b>Current balance:</b> <code>${balance['total_usd_equivalent']:.3f} USD</code>\n\n"
         "🔋 <b>Buy credits on the website:</b>\n"
         "👉 https://trappist.land/buy-credits\n\n"
         "Secure crypto payment (CSPR)",
@@ -2976,9 +2976,9 @@ async def cmd_admin(update: Update, context) -> None:
         balance = get_credits_usd(target_id)
         await update.message.reply_text(
             f"👤 User `{target_id}`:\n"
-            f"💰 USD credits: `${balance['credits_usd']:.2f}`\n"
+            f"💰 USD credits: `${balance['credits_usd']:.3f}`\n"
             f"🎫 Legacy tokens: `{balance['tokens']}`\n"
-            f"💵 Total (USD): `${balance['total_usd_equivalent']:.2f}`",
+            f"💵 Total (USD): `${balance['total_usd_equivalent']:.3f}`",
             parse_mode=ParseMode.MARKDOWN
         )
     # /admin fetch <task_id> <user_id>
@@ -3268,13 +3268,13 @@ async def _remove_background(update: Update, context, source) -> None:
     if not consumption_result["success"]:
         balance = get_credits_usd(uid)
         await update.message.reply_text(
-            f"❌ *Insufficient credits* — Balance: `${balance['total_usd_equivalent']:.2f}` USD "
-            f"(`${cost_usd:.2f}` needed)\n💰 Use `/topup` to buy more credits.",
+            f"❌ *Insufficient credits* — Balance: `${balance['total_usd_equivalent']:.3f}` USD "
+            f"(`${cost_usd:.3f}` needed)\n💰 Use `/topup` to buy more credits.",
             parse_mode=ParseMode.MARKDOWN,
         )
         return
 
-    msg = await update.message.reply_text(f"⏳ Removing the background… _(${cost_usd:.2f} USD)_", parse_mode=ParseMode.MARKDOWN)
+    msg = await update.message.reply_text(f"⏳ Removing the background… _(${cost_usd:.3f} USD)_", parse_mode=ParseMode.MARKDOWN)
     try:
         source_url = await _stage_image(context, source.file_id)
         url = await asyncio.get_event_loop().run_in_executor(None, background_removal.remove_background, source_url)
@@ -3282,7 +3282,7 @@ async def _remove_background(update: Update, context, source) -> None:
         logger.error("Background removal error: %s", e)
         try:
             add_credits_usd(uid, cost_usd)
-            refund_note = f"\n💰 Your ${cost_usd:.2f} USD credit has been refunded."
+            refund_note = f"\n💰 Your ${cost_usd:.3f} USD credit has been refunded."
         except Exception as refund_err:
             logger.error("Background removal refund failed: %s", refund_err)
             refund_note = "\n⚠️ Refund failed — contact admin."
@@ -3369,7 +3369,7 @@ async def on_tts_voice(update: Update, context) -> int:
     if not consumption_result["success"]:
         # Insufficient balance
         balance = get_credits_usd(uid)
-        await q.answer(f"❌ ${cost_usd:.3f} USD required (balance: ${balance['total_usd_equivalent']:.2f}) — use /topup", show_alert=True)
+        await q.answer(f"❌ ${cost_usd:.3f} USD required (balance: ${balance['total_usd_equivalent']:.3f}) — use /topup", show_alert=True)
         return S_TTS_VOICE
 
     await q.edit_message_text(f"🎙 Generating voice note… ⏳ _(${cost_usd:.3f} USD)_", parse_mode=ParseMode.MARKDOWN)
@@ -3696,7 +3696,7 @@ async def on_vid_audio(update: Update, context) -> int:
     if not consumption_result["success"]:
         # Insufficient balance
         balance = get_credits_usd(uid)
-        await q.answer(f"❌ ${cost_usd:.2f} USD required (balance: ${balance['total_usd_equivalent']:.2f})", show_alert=True)
+        await q.answer(f"❌ ${cost_usd:.3f} USD required (balance: ${balance['total_usd_equivalent']:.3f})", show_alert=True)
         return S_VID_AUDIO
 
     await q.edit_message_text(
@@ -3735,7 +3735,7 @@ async def on_vid_audio(update: Update, context) -> int:
         except Exception as refund_err:
             logger.error("Video refund failed: %s", refund_err)
         await q.message.reply_text(
-            f"⏳ The video is taking longer than expected. Your ${cost_usd:.2f} USD credit was refunded — try again."
+            f"⏳ The video is taking longer than expected. Your ${cost_usd:.3f} USD credit was refunded — try again."
         )
     except Exception as e:
         # Refund USD credits on failure
@@ -3743,7 +3743,7 @@ async def on_vid_audio(update: Update, context) -> int:
             add_credits_usd(uid, cost_usd)
         except Exception as refund_err:
             logger.error("Video refund failed: %s", refund_err)
-        await q.message.reply_text(f"❌ Video generation failed: `{str(e)[:200]}`\n(${cost_usd:.2f} USD refunded)",
+        await q.message.reply_text(f"❌ Video generation failed: `{str(e)[:200]}`\n(${cost_usd:.3f} USD refunded)",
                                    parse_mode=ParseMode.MARKDOWN)
     finally:
         context.user_data.clear()
