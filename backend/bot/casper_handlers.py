@@ -125,7 +125,7 @@ async def on_llm_chosen(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 
 async def on_lite_img_ok(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """Handle Approve button for Trappy Lite generated image."""
+    """Handle Approve button for Trappy Credit generated image."""
     query = update.callback_query
     chat_id = int(query.data.split(":", 1)[1])
     await query.edit_message_reply_markup(reply_markup=None)
@@ -133,24 +133,25 @@ async def on_lite_img_ok(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 
 async def on_lite_img_regen(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """Handle Regenerate button for Trappy Lite generated image."""
+    """Handle Regenerate button for Trappy Credit generated image."""
+    from trappy_credit import run_trappy_credit
     query = update.callback_query
     chat_id = int(query.data.split(":", 1)[1])
     await query.edit_message_reply_markup(reply_markup=None)
     await query.answer("🔄 Regenerating...")
     # Re-run the image generation with the same prompt
-    if run_trappy_lite is not None:
+    if run_trappy_credit is not None:
         assets = _get_lite_assets(chat_id)
         prompt = assets.get("logo_prompt", "a logo")
         wallet = ""
         if USE_POSTGRES:
             wallet = get_wallet_by_telegram_id_pg(update.effective_user.id) or ""
-        await run_trappy_lite(chat_id, f"Regenerate this image: {prompt}", context.bot, chat_id, wallet)
+        await run_trappy_credit(chat_id, f"Regenerate this image: {prompt}", context.bot, chat_id, wallet)
 
 
 def _get_lite_assets(chat_id: int) -> dict:
-    """Get Trappy Lite assets for a chat."""
-    from trappy_lite import _user_assets
+    """Get Trappy Credit assets for a chat."""
+    from trappy_credit import _user_assets
     return _user_assets.get(chat_id, {})
 
 

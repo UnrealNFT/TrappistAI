@@ -1,4 +1,4 @@
-"""Trappy Lite — the Trappy agent loop running inside @TrappistAI_bot, paid with credits (not x402).
+"""Trappy Credit — the Trappy agent loop running inside @TrappistAI_bot, paid with credits (not x402).
 
 Phase 1: only free tools (web_search, browse_page, get_account_info, get_tweets, etc.)
 Phase 2: paid tools (generate_image, music, etc.) will deduct credits instead of x402.
@@ -423,7 +423,7 @@ _conversations: dict[int, list] = {}
 _saved_sessions: dict[int, dict] = {}
 
 
-async def run_trappy_lite(user_id: int, prompt: str, bot, chat_id: int, wallet: str = "") -> str:
+async def run_trappy_credit(user_id: int, prompt: str, bot, chat_id: int, wallet: str = "") -> str:
     """Run the Trappy agent loop with all tools (free + paid via credits). Returns the final answer."""
     import agent_llm
 
@@ -483,7 +483,7 @@ async def run_trappy_lite(user_id: int, prompt: str, bot, chat_id: int, wallet: 
                 })
 
         except Exception as e:
-            logger.error("Trappy Lite error at step %d: %s", step + 1, e)
+            logger.error("Trappy Credit error at step %d: %s", step + 1, e)
             answer = f"❌ Error: {str(e)[:200]}"
             break
     else:
@@ -794,7 +794,7 @@ def _get_llm():
         llm_model=os.getenv("LLM_MODEL", ""),
         trappist_api=os.getenv("TRAPPIST_API", "https://trappistai-backend.onrender.com"),
         network="mainnet", auto_pay_usd=0.05, max_x402_usd=1.0,
-        data_dir=Path("/tmp/trappy_lite"), netlify_token="",
+        data_dir=Path("/tmp/trappy_credit"), netlify_token="",
         cspr_cloud_key=os.getenv("CSPR_CLOUD_KEY", ""),
     )
     return LLM(settings)

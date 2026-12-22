@@ -75,13 +75,13 @@ except ImportError as e:
     print(f"⚠️ agent_llm.py import failed: {e}")
     agent_llm = None
 
-# Import Trappy Lite (agent loop with free tools, credits mode)
+# Import Trappy Credit (agent loop with free tools, credits mode)
 try:
-    from trappy_lite import run_trappy_lite, reset_conversation as trappy_reset
-    print("✅ trappy_lite.py imported successfully")
+    from trappy_credit import run_trappy_credit, reset_conversation as trappy_reset
+    print("✅ trappy_credit.py imported successfully")
 except ImportError as e:
-    print(f"⚠️ trappy_lite.py import failed: {e}")
-    run_trappy_lite = None
+    print(f"⚠️ trappy_credit.py import failed: {e}")
+    run_trappy_credit = None
     trappy_reset = None
 # Import crypto news search functions
 try:
@@ -1875,7 +1875,7 @@ async def on_3d_cancel(update: Update, context) -> int:
 
 
 async def cmd_reset_trappy(update: Update, context) -> None:
-    """Reset Trappy Lite conversation memory + Groq history."""
+    """Reset Trappy Credit conversation memory + Groq history."""
     uid = update.effective_user.id
     _conv_history.pop(uid, None)
     if trappy_reset is not None:
@@ -2653,8 +2653,8 @@ async def on_free_message(update: Update, context) -> None:
         return
 
     # If Trappy mode is active, don't show "💬 Thinking…" — Trappy shows its own status
-    if context.user_data.get("llm_agent") == "trappy" and run_trappy_lite is not None:
-        msg = None  # Trappy Lite will send its own status messages
+    if context.user_data.get("llm_agent") == "trappy" and run_trappy_credit is not None:
+        msg = None  # Trappy Credit will send its own status messages
     else:
         msg = await update.message.reply_text("💬 Thinking…")
 
@@ -2874,7 +2874,7 @@ async def on_free_message(update: Update, context) -> None:
     
     try:
         # Route to Trappy (GLM 5.3 Flash + agent loop) if user selected it via /llm
-        if context.user_data.get("llm_agent") == "trappy" and run_trappy_lite is not None:
+        if context.user_data.get("llm_agent") == "trappy" and run_trappy_credit is not None:
             # Check credits ($0.005 per call)
             if USE_POSTGRES:
                 balance = get_credits_usd_pg(uid)
@@ -2888,7 +2888,7 @@ async def on_free_message(update: Update, context) -> None:
             wallet = ""
             if USE_POSTGRES:
                 wallet = get_wallet_by_telegram_id_pg(uid) or ""
-            answer = await run_trappy_lite(uid, prompt, context.bot, update.effective_chat.id, wallet)
+            answer = await run_trappy_credit(uid, prompt, context.bot, update.effective_chat.id, wallet)
             # Deduct credits
             if USE_POSTGRES:
                 consume_credits_usd_pg(uid, 0.005)
@@ -3978,7 +3978,7 @@ def main():
         app.add_handler(CallbackQueryHandler(on_network_chosen, pattern=r"^net:"))
         app.add_handler(CommandHandler("llm", cmd_llm))
         app.add_handler(CallbackQueryHandler(on_llm_chosen, pattern=r"^llm:"))
-    # Trappy Lite image buttons
+    # Trappy Credit image buttons
     app.add_handler(CallbackQueryHandler(on_lite_img_ok, pattern=r"^lite_img_ok:"))
     app.add_handler(CallbackQueryHandler(on_lite_img_regen, pattern=r"^lite_img_regen:"))
 
@@ -4022,7 +4022,7 @@ def main():
     app.add_handler(CommandHandler("myid",    cmd_myid))
     app.add_handler(CommandHandler("admin",   cmd_admin))
     app.add_handler(CommandHandler("gift",    cmd_gift))
-    # Reset Trappy Lite conversation memory
+    # Reset Trappy Credit conversation memory
     if trappy_reset is not None:
         app.add_handler(CommandHandler("reset",  cmd_reset_trappy))
     # Handler texte libre — doit être en DERNIER (priorité basse, le wizard /music passe avant)
