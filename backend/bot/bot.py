@@ -77,13 +77,21 @@ except ImportError as e:
 
 # Import Trappy Credit (agent loop with free tools, credits mode)
 try:
-    from trappy_credit import run_trappy_credit, reset_conversation as trappy_reset, on_credit_callback
+    from trappy_credit import (
+        run_trappy_credit, reset_conversation as trappy_reset, on_credit_callback,
+        cmd_save_session as trappy_save_session,
+        cmd_load_session as trappy_load_session,
+        cmd_list_sessions as trappy_list_sessions,
+    )
     print("✅ trappy_credit.py imported successfully")
 except ImportError as e:
     print(f"⚠️ trappy_credit.py import failed: {e}")
     run_trappy_credit = None
     trappy_reset = None
     on_credit_callback = None
+    trappy_save_session = None
+    trappy_load_session = None
+    trappy_list_sessions = None
 # Import crypto news search functions
 try:
     import sys
@@ -2188,6 +2196,11 @@ async def cmd_help(update: Update, context) -> None:
         "💬 */text* `question` — Llama 3.3 AI chat\n"
         "📰 */news* `[topic]` — Latest crypto news\n"
         "🎬 */mp4c* — MP3 → MP4 converter\n\n"
+        "*Trappy sessions:*\n"
+        "💾 */save* `name` — Save current conversation\n"
+        "📂 */load* `name` — Load a saved conversation\n"
+        "📋 */sessions* — List saved sessions\n"
+        "🔄 */reset* — Clear Trappy conversation memory\n\n"
         "*Account & admin:*\n"
         "💰 */balance* — Check your USD credits\n"
         "🔋 */topup* — Buy more credits (x402 CSPR)\n"
@@ -4026,6 +4039,11 @@ def main():
     # Reset Trappy Credit conversation memory
     if trappy_reset is not None:
         app.add_handler(CommandHandler("reset",  cmd_reset_trappy))
+    # Trappy Credit session commands
+    if trappy_save_session is not None:
+        app.add_handler(CommandHandler("save",     trappy_save_session))
+        app.add_handler(CommandHandler("load",     trappy_load_session))
+        app.add_handler(CommandHandler("sessions", trappy_list_sessions))
     # Handler texte libre — doit être en DERNIER (priorité basse, le wizard /music passe avant)
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, on_free_message))
 
