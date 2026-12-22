@@ -27,8 +27,7 @@ from credit_client import CreditClient
 from credit_toolbox import CreditToolbox, CREDIT_TOOLS
 from telegram_chat import TelegramChat
 
-# System prompt for credits mode.
-# Priority: TRAPPY_CREDIT_SYSTEM_PROMPT (explicit) > derived from TRAPPY_SYSTEM_PROMPT > default.
+# System prompt for credits mode — same as x402 but "credits" instead of "x402/CSPR"
 _DEFAULT_SYSTEM_PROMPT = X402_SYSTEM_PROMPT.replace(
     "You pay for everything yourself with x402 (CSPR), no account needed.",
     "You pay for everything with your trappist.land credits (no CSPR needed).",
@@ -37,21 +36,7 @@ _DEFAULT_SYSTEM_PROMPT = X402_SYSTEM_PROMPT.replace(
     "Everything I do is paid with your trappist.land credits.",
 )
 
-_credit_prompt = os.getenv("TRAPPY_CREDIT_SYSTEM_PROMPT", "").strip()
-_x402_prompt = os.getenv("TRAPPY_SYSTEM_PROMPT", "").strip()
-if _credit_prompt:
-    SYSTEM_PROMPT = _credit_prompt
-elif _x402_prompt:
-    # Derive credits prompt from the x402 one (replace x402/CSPR mentions)
-    SYSTEM_PROMPT = _x402_prompt.replace(
-        "You pay for everything yourself with x402 (CSPR), no account needed.",
-        "You pay for everything with your trappist.land credits (no CSPR needed).",
-    ).replace(
-        "Everything I do is paid from your wallet with x402.",
-        "Everything I do is paid with your trappist.land credits.",
-    )
-else:
-    SYSTEM_PROMPT = _DEFAULT_SYSTEM_PROMPT
+SYSTEM_PROMPT = os.getenv("TRAPPY_SYSTEM_PROMPT") or _DEFAULT_SYSTEM_PROMPT
 
 BACKEND_API = os.getenv("BACKEND_API_URL", os.getenv("TRAPPIST_API", "https://trappistai-backend.onrender.com"))
 
