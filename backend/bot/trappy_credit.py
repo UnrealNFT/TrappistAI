@@ -120,13 +120,14 @@ async def run_trappy_credit(user_id: int, prompt: str, bot, chat_id: int, wallet
     if chat_id not in _toolboxes:
         client = CreditClient(BACKEND_API, wallet, http)
         trust = TrustedPrograms(settings.data_dir / "trusted_programs.json")
+        llm = LLM(settings, http)
         _toolboxes[chat_id] = CreditToolbox(
-            settings, client, trust, _network_of, llm=LLM(settings, http),
+            settings, client, trust, _network_of, llm=llm,
             network_setter=_set_network, user_wallet=wallet,
         )
         _memories[chat_id] = Memory(settings.data_dir / "memory", SYSTEM_PROMPT)
         _agents[chat_id] = Agent(
-            _toolboxes[chat_id].llm, _toolboxes[chat_id], _memories[chat_id],
+            llm, _toolboxes[chat_id], _memories[chat_id],
             tools=CREDIT_TOOLS,
         )
 
@@ -134,7 +135,7 @@ async def run_trappy_credit(user_id: int, prompt: str, bot, chat_id: int, wallet
     agent = _agents[chat_id]
     # Update the wallet in case it changed
     toolbox.user_wallet = wallet
-    toolbox.client.wallet = wallet
+    toolbox.client.wallet = wallet  # type: ignore[attr-defined]
 
     chat = TelegramChat(bot, chat_id)
     answer = await agent.handle(prompt, chat_id=chat_id, user_id=user_id, chat=chat)
