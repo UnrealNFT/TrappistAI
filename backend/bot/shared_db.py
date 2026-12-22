@@ -202,9 +202,9 @@ def get_credits_usd_pg(telegram_user_id: int) -> dict:
     Get USD credits balance for a Telegram user.
     Returns dict: {credits_usd: float, tokens: int, total_usd_equivalent: float}
     
-    Searches by:
-    1. telegram_user_id (direct link)
-    2. telegram_verification table (if wallet linked but not yet synced to users)
+    Finds the user's linked wallet first (via telegram_verification or
+    direct telegram_user_id in users), then reads the balance by wallet_address.
+    This ensures we always read the correct wallet — the one the user linked.
     """
     if not DATABASE_URL:
         return {"credits_usd": 0.0, "tokens": 0, "total_usd_equivalent": 0.0}
@@ -212,41 +212,56 @@ def get_credits_usd_pg(telegram_user_id: int) -> dict:
     try:
         with get_pg_connection() as conn:
             with conn.cursor() as cur:
-                # Try direct search by telegram_user_id first
+                # Step 1: Find the user's linked wallet address
+                # Try direct telegram_user_id in users first
                 cur.execute("""
-                    SELECT COALESCE(credits_usd, 0.0), COALESCE(tokens, 0)
-                    FROM users 
-                    WHERE telegram_user_id = %s
-                    ORDER BY credits_usd DESC, updated_at DESC
+                    SELECT wallet_address FROM users 
+                    WHERE telegram_user_id = %s AND telegram_verified = TRUE
                     LIMIT 1
                 """, (telegram_user_id,))
                 result = cur.fetchone()
                 
                 if result:
-                    print(f"✅ Found user via direct telegram_user_id={telegram_user_id}")
+                    wallet_address = result[0]
+                    print(f"✅ Found linked wallet via users.telegram_user_id={telegram_user_id}: {wallet_address[:10]}...")
                 else:
-                    print(f"ℹ️ No direct user found for telegram_user_id={telegram_user_id}, trying telegram_verification fallback...")
-                
-                # If not found, try via telegram_verification table (wallet linked)
-                if not result:
+                    # Fallback: find wallet via telegram_verification table
                     cur.execute("""
-                        SELECT COALESCE(u.credits_usd, 0.0), COALESCE(u.tokens, 0)
-                        FROM users u
-                        INNER JOIN telegram_verification tv ON u.wallet_address = tv.wallet_address
-                        WHERE tv.verified = TRUE AND tv.telegram_user_id = %s
-                        ORDER BY u.credits_usd DESC, u.updated_at DESC
+                        SELECT wallet_address FROM telegram_verification
+                        WHERE telegram_user_id = %s AND verified = TRUE
                         LIMIT 1
                     """, (telegram_user_id,))
                     result = cur.fetchone()
                     if result:
-                        print(f"✅ Found user via telegram_verification fallback for telegram_user_id={telegram_user_id}")
+                        wallet_address = result[0]
+                        print(f"✅ Found linked wallet via telegram_verification for telegram_user_id={telegram_user_id}: {wallet_address[:10]}...")
                     else:
-                        print(f"⚠️ No user found via either method for telegram_user_id={telegram_user_id}")
+                        # Last resort: any row with this telegram_user_id (even unverified)
+                        cur.execute("""
+                            SELECT wallet_address FROM users 
+                            WHERE telegram_user_id = %s
+                            ORDER BY credits_usd DESC, updated_at DESC
+                            LIMIT 1
+                        """, (telegram_user_id,))
+                        result = cur.fetchone()
+                        if result:
+                            wallet_address = result[0]
+                            print(f"⚠️ Found wallet via fallback (unverified) for telegram_user_id={telegram_user_id}: {wallet_address[:10]}...")
+                        else:
+                            print(f"⚠️ No user found for telegram_user_id={telegram_user_id}")
+                            return {"credits_usd": 0.0, "tokens": 0, "total_usd_equivalent": 0.0}
+                
+                # Step 2: Read the balance by wallet_address
+                cur.execute("""
+                    SELECT COALESCE(credits_usd, 0.0), COALESCE(tokens, 0)
+                    FROM users 
+                    WHERE wallet_address = %s
+                    LIMIT 1
+                """, (wallet_address,))
+                result = cur.fetchone()
                 
                 if result:
-                    # NUMERIC columns come back as Decimal
                     credits_usd, tokens = float(result[0]), int(result[1])
-                    # Convert tokens to USD at 1 token = $0.01
                     tokens_usd_equivalent = tokens * 0.01
                     total_usd = credits_usd + tokens_usd_equivalent
                     return {
@@ -313,30 +328,55 @@ def consume_credits_usd_pg(telegram_user_id: int, amount_usd: float, admin_usern
                             "cost_breakdown": {"usd_consumed": 0.0, "tokens_consumed": 0}
                         }
                 
-                # Get current balance + wallet_address
-                # Try direct telegram_user_id first, then fallback to telegram_verification
-                # ORDER BY credits_usd DESC to always pick the wallet with the most credits
-                # (in case of duplicate rows with the same telegram_user_id)
+                # Step 1: Find the user's linked wallet address
+                # Try direct telegram_user_id in users first (verified)
                 cur.execute(
-                    "SELECT wallet_address, COALESCE(credits_usd, 0.0), COALESCE(tokens, 0) "
-                    "FROM users WHERE telegram_user_id = %s "
-                    "ORDER BY credits_usd DESC, updated_at DESC LIMIT 1",
+                    "SELECT wallet_address FROM users "
+                    "WHERE telegram_user_id = %s AND telegram_verified = TRUE "
+                    "LIMIT 1",
                     (telegram_user_id,)
                 )
-                result = cur.fetchone()
+                row = cur.fetchone()
                 
-                if not result:
-                    # Fallback: find user via telegram_verification (wallet linked but not synced)
+                if row:
+                    wallet_address = row[0]
+                else:
+                    # Fallback: find wallet via telegram_verification table
                     cur.execute(
-                        """SELECT u.wallet_address, COALESCE(u.credits_usd, 0.0), COALESCE(u.tokens, 0)
-                           FROM users u
-                           INNER JOIN telegram_verification tv ON u.wallet_address = tv.wallet_address
-                           WHERE tv.verified = TRUE AND tv.telegram_user_id = %s
-                           ORDER BY u.credits_usd DESC, u.updated_at DESC
-                           LIMIT 1""",
+                        "SELECT wallet_address FROM telegram_verification "
+                        "WHERE telegram_user_id = %s AND verified = TRUE "
+                        "LIMIT 1",
                         (telegram_user_id,)
                     )
-                    result = cur.fetchone()
+                    row = cur.fetchone()
+                    if row:
+                        wallet_address = row[0]
+                    else:
+                        # Last resort: any row with this telegram_user_id
+                        cur.execute(
+                            "SELECT wallet_address FROM users "
+                            "WHERE telegram_user_id = %s "
+                            "ORDER BY credits_usd DESC, updated_at DESC LIMIT 1",
+                            (telegram_user_id,)
+                        )
+                        row = cur.fetchone()
+                        if not row:
+                            return {
+                                "success": False,
+                                "message": "User not found",
+                                "credits_usd_remaining": 0.0,
+                                "tokens_remaining": 0,
+                                "cost_breakdown": {"usd_consumed": 0.0, "tokens_consumed": 0}
+                            }
+                        wallet_address = row[0]
+                
+                # Step 2: Read the balance by wallet_address
+                cur.execute(
+                    "SELECT COALESCE(credits_usd, 0.0), COALESCE(tokens, 0) "
+                    "FROM users WHERE wallet_address = %s LIMIT 1",
+                    (wallet_address,)
+                )
+                result = cur.fetchone()
                 
                 if not result:
                     return {
@@ -347,7 +387,7 @@ def consume_credits_usd_pg(telegram_user_id: int, amount_usd: float, admin_usern
                         "cost_breakdown": {"usd_consumed": 0.0, "tokens_consumed": 0}
                     }
                 
-                wallet_address, credits_usd, tokens = result[0], float(result[1]), int(result[2])
+                credits_usd, tokens = float(result[0]), int(result[1])
                 usd_consumed = 0.0
                 tokens_consumed = 0
                 
