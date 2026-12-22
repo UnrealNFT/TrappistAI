@@ -25,7 +25,9 @@ try:
         add_tokens_pg,
         get_credits_usd_pg,
         consume_credits_usd_pg,
-        add_credits_usd_pg
+        add_credits_usd_pg,
+        get_credits_usd_by_wallet,
+        consume_credits_usd_by_wallet,
     )
     print("✅ shared_db.py imported successfully")
 except ImportError as e:
@@ -39,6 +41,8 @@ except ImportError as e:
     get_credits_usd_pg = lambda *args: {"credits_usd": 0.0, "tokens": 0, "total_usd_equivalent": 0.0}
     consume_credits_usd_pg = lambda *args, **kwargs: {"success": False, "message": "DB error"}
     add_credits_usd_pg = lambda *args: 0.0
+    get_credits_usd_by_wallet = lambda *args: {"credits_usd": 0.0, "tokens": 0, "total_usd_equivalent": 0.0}
+    consume_credits_usd_by_wallet = lambda *args, **kwargs: {"success": False, "message": "DB error"}
 
 # Import Casper token creation feature
 # bot.py can be launched as `bot.bot` (Render worker) or as a script, so make sure
@@ -2889,25 +2893,25 @@ async def on_free_message(update: Update, context) -> None:
     try:
         # Route to Trappy (GLM 5.3 Flash + agent loop) if user selected it via /llm
         if context.user_data.get("llm_agent") == "trappy" and run_trappy_credit is not None:
-            # Check credits ($0.005 per call)
+            # Get the user's linked wallet
+            wallet = ""
             if USE_POSTGRES:
-                balance = get_credits_usd_pg(uid)
+                wallet = get_wallet_by_telegram_id_pg(uid) or ""
+            # Check credits by wallet ($0.005 per call)
+            if USE_POSTGRES and wallet:
+                balance = get_credits_usd_by_wallet(wallet)
                 if balance["total_usd_equivalent"] < 0.005:
                     await update.message.reply_text(
                         "❌ Insufficient credits for Trappy ($0.005/call).\n"
                         "Top up at trappist.land or use /llm to switch to Trappy Free (Groq)."
                     )
                     return
-            # Run the Trappy agent loop (GLM 5.3 Flash + all tools)
-            wallet = ""
-            if USE_POSTGRES:
-                wallet = get_wallet_by_telegram_id_pg(uid) or ""
             answer = await run_trappy_credit(uid, prompt, context.bot, update.effective_chat.id, wallet)
-            # Deduct credits
-            if USE_POSTGRES:
-                result = consume_credits_usd_pg(uid, 0.005)
+            # Deduct credits by wallet
+            if USE_POSTGRES and wallet:
+                result = consume_credits_usd_by_wallet(wallet, 0.005)
                 if not result.get("success"):
-                    logger.warning("⚠️ Failed to deduct $0.005 from user %s: %s", uid, result.get("message"))
+                    logger.warning("⚠️ Failed to deduct $0.005 from wallet %s: %s", wallet[:10], result.get("message"))
             # msg is None in Trappy mode — send the answer directly
             await update.message.reply_text(f"🤖 {answer[:4000]}")
         else:

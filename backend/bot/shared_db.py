@@ -278,6 +278,94 @@ def get_credits_usd_pg(telegram_user_id: int) -> dict:
         return {"credits_usd": 0.0, "tokens": 0, "total_usd_equivalent": 0.0}
 
 
+def get_credits_usd_by_wallet(wallet_address: str) -> dict:
+    """Get USD credits balance by wallet_address directly. No ambiguity."""
+    if not DATABASE_URL or not wallet_address:
+        return {"credits_usd": 0.0, "tokens": 0, "total_usd_equivalent": 0.0}
+    try:
+        with get_pg_connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT COALESCE(credits_usd, 0.0), COALESCE(tokens, 0) "
+                    "FROM users WHERE wallet_address = %s LIMIT 1",
+                    (wallet_address.lower().strip(),)
+                )
+                result = cur.fetchone()
+                if result:
+                    credits_usd, tokens = float(result[0]), int(result[1])
+                    return {"credits_usd": credits_usd, "tokens": tokens,
+                            "total_usd_equivalent": credits_usd + tokens * 0.01}
+                return {"credits_usd": 0.0, "tokens": 0, "total_usd_equivalent": 0.0}
+    except Exception as e:
+        print(f"⚠️ Failed to get USD credits by wallet: {e}")
+        return {"credits_usd": 0.0, "tokens": 0, "total_usd_equivalent": 0.0}
+
+
+def consume_credits_usd_by_wallet(wallet_address: str, amount_usd: float, admin_username: str = "") -> dict:
+    """Consume USD credits by wallet_address directly. No ambiguity."""
+    if not DATABASE_URL or not wallet_address:
+        return {"success": False, "message": "No wallet", "credits_usd_remaining": 0.0,
+                "tokens_remaining": 0, "cost_breakdown": {"usd_consumed": 0.0, "tokens_consumed": 0}}
+    wallet = wallet_address.lower().strip()
+    try:
+        with get_pg_connection() as conn:
+            with conn.cursor() as cur:
+                # Admin bypass
+                if admin_username:
+                    clean_admin = admin_username.lstrip("@").lower()
+                    cur.execute("SELECT telegram_username FROM users WHERE wallet_address = %s", (wallet,))
+                    row = cur.fetchone()
+                    if row and row[0] and row[0].lower() == clean_admin:
+                        print(f"👑 Admin @{clean_admin} bypass")
+                        return {"success": True, "message": "Admin bypass", "credits_usd_remaining": 0.0,
+                                "tokens_remaining": 0, "cost_breakdown": {"usd_consumed": 0.0, "tokens_consumed": 0}}
+
+                cur.execute(
+                    "SELECT COALESCE(credits_usd, 0.0), COALESCE(tokens, 0) FROM users WHERE wallet_address = %s LIMIT 1",
+                    (wallet,)
+                )
+                result = cur.fetchone()
+                if not result:
+                    return {"success": False, "message": "Wallet not found", "credits_usd_remaining": 0.0,
+                            "tokens_remaining": 0, "cost_breakdown": {"usd_consumed": 0.0, "tokens_consumed": 0}}
+
+                credits_usd, tokens = float(result[0]), int(result[1])
+                usd_consumed, tokens_consumed = 0.0, 0
+
+                if credits_usd >= amount_usd:
+                    cur.execute("UPDATE users SET credits_usd = credits_usd - %s WHERE wallet_address = %s",
+                                (amount_usd, wallet))
+                    usd_consumed = amount_usd
+                else:
+                    if credits_usd > 0:
+                        cur.execute("UPDATE users SET credits_usd = 0 WHERE wallet_address = %s", (wallet,))
+                        usd_consumed = credits_usd
+                    remaining = amount_usd - usd_consumed
+                    tokens_needed = int(remaining / 0.01)
+                    if tokens >= tokens_needed:
+                        cur.execute("UPDATE users SET tokens = tokens - %s WHERE wallet_address = %s",
+                                    (tokens_needed, wallet))
+                        tokens_consumed = tokens_needed
+                    else:
+                        conn.commit()
+                        return {"success": False, "message": "Insufficient balance",
+                                "credits_usd_remaining": float(credits_usd), "tokens_remaining": int(tokens),
+                                "cost_breakdown": {"usd_consumed": 0.0, "tokens_consumed": 0}}
+
+                conn.commit()
+                cur.execute("SELECT COALESCE(credits_usd, 0.0), COALESCE(tokens, 0) FROM users WHERE wallet_address = %s", (wallet,))
+                updated = cur.fetchone()
+                print(f"✅ Consumed ${usd_consumed:.3f} USD + {tokens_consumed} tokens from wallet {wallet[:10]}...")
+                return {"success": True, "message": "Credit consumed",
+                        "credits_usd_remaining": float(updated[0] if updated else 0.0),
+                        "tokens_remaining": int(updated[1] if updated else 0),
+                        "cost_breakdown": {"usd_consumed": usd_consumed, "tokens_consumed": tokens_consumed}}
+    except Exception as e:
+        print(f"⚠️ Failed to consume USD credits by wallet: {e}")
+        return {"success": False, "message": str(e), "credits_usd_remaining": 0.0,
+                "tokens_remaining": 0, "cost_breakdown": {"usd_consumed": 0.0, "tokens_consumed": 0}}
+
+
 def consume_credits_usd_pg(telegram_user_id: int, amount_usd: float, admin_username: str = "") -> dict:
     """
     Consume USD credits from user balance. Implements priority:
