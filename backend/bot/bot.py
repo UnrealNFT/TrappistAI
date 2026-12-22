@@ -2905,7 +2905,9 @@ async def on_free_message(update: Update, context) -> None:
             answer = await run_trappy_credit(uid, prompt, context.bot, update.effective_chat.id, wallet)
             # Deduct credits
             if USE_POSTGRES:
-                consume_credits_usd_pg(uid, 0.005)
+                result = consume_credits_usd_pg(uid, 0.005)
+                if not result.get("success"):
+                    logger.warning("⚠️ Failed to deduct $0.005 from user %s: %s", uid, result.get("message"))
             # msg is None in Trappy mode — send the answer directly
             await update.message.reply_text(f"🤖 {answer[:4000]}")
         else:
@@ -3994,7 +3996,7 @@ def main():
         app.add_handler(CallbackQueryHandler(on_llm_chosen, pattern=r"^llm:"))
     # Trappy Credit callback buttons (logo_ok, logo_regen, site_ok, site_regen, site_pub, no)
     if on_credit_callback is not None:
-        app.add_handler(CallbackQueryHandler(on_credit_callback, pattern=r"^(logo_ok|logo_regen|site_ok|site_regen|site_pub|no):"))
+        app.add_handler(CallbackQueryHandler(on_credit_callback, pattern=r"^(logo_ok|logo_regen|site_ok|site_regen|site_pub|no|ses):"))
 
     # Save/Share gallery callbacks (must be before other handlers to avoid conflicts)
     app.add_handler(CallbackQueryHandler(on_save_asset, pattern=r"^save:"))

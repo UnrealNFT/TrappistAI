@@ -28,6 +28,8 @@ from credit_toolbox import CreditToolbox, CREDIT_TOOLS
 from telegram_chat import TelegramChat
 
 # System prompt for credits mode — same as x402 but "credits" instead of "x402/CSPR"
+# TRAPPY_CREDIT_SYSTEM_PROMPT overrides; if not set, we derive from TRAPPY_SYSTEM_PROMPT
+# (replacing x402/CSPR mentions) or fall back to the default.
 _DEFAULT_SYSTEM_PROMPT = X402_SYSTEM_PROMPT.replace(
     "You pay for everything yourself with x402 (CSPR), no account needed.",
     "You pay for everything with your trappist.land credits (no CSPR needed).",
@@ -36,7 +38,18 @@ _DEFAULT_SYSTEM_PROMPT = X402_SYSTEM_PROMPT.replace(
     "Everything I do is paid with your trappist.land credits.",
 )
 
-SYSTEM_PROMPT = os.getenv("TRAPPY_SYSTEM_PROMPT") or _DEFAULT_SYSTEM_PROMPT
+_x402_prompt = os.getenv("TRAPPY_SYSTEM_PROMPT") or ""
+if _x402_prompt:
+    # Derive credits prompt from the x402 one (same logic as default)
+    SYSTEM_PROMPT = _x402_prompt.replace(
+        "You pay for everything yourself with x402 (CSPR), no account needed.",
+        "You pay for everything with your trappist.land credits (no CSPR needed).",
+    ).replace(
+        "Everything I do is paid from your wallet with x402.",
+        "Everything I do is paid with your trappist.land credits.",
+    )
+else:
+    SYSTEM_PROMPT = _DEFAULT_SYSTEM_PROMPT
 
 BACKEND_API = os.getenv("BACKEND_API_URL", os.getenv("TRAPPIST_API", "https://trappistai-backend.onrender.com"))
 
