@@ -40,7 +40,7 @@ class LLM:
         }
         url = f"{self.settings.llm_base_url}/chat/completions"
         try:
-            response = await self.http.post(url, json=payload, headers=headers, timeout=90)
+            response = await self.http.post(url, json=payload, headers=headers, timeout=180)
         except httpx.HTTPError as exc:
             raise LLMError(f"The LLM is unreachable ({type(exc).__name__})") from exc
 

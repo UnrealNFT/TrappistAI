@@ -83,7 +83,7 @@ async def write_page(llm: LLM, instructions: str, current: str | None = None) ->
     for attempt in range(2):
         reply = await llm.chat(
             [{"role": "system", "content": WRITER_PROMPT}, {"role": "user", "content": user}],
-            tools=[], max_tokens=12000,
+            tools=[], max_tokens=16000,
         )
         content = reply.get("content", "")
         if content and content.strip():
