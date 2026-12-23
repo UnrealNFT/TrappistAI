@@ -27,7 +27,7 @@ from slowapi.errors import RateLimitExceeded
 from sqlalchemy import text
 
 from cspr_listener import listen_payments
-from db import get_db_session, get_user_balance, consume_user_tokens, get_payment_history, process_payment_usd, get_user_credits_usd
+from db import get_db_session, get_user_balance, consume_user_tokens, get_payment_history, process_payment_usd, get_user_credits_usd, get_user_credits_usd_balance, consume_user_credits_usd
 from pricing_usd import CREDIT_PACKS_USD
 from prices import get_cspr_usd_rate
 import wavespeed
@@ -3568,7 +3568,7 @@ async def _generate_video_background(
 @app.post("/api/tts")
 @limiter.limit("30/minute")
 async def generate_tts(request: Request, data: TTSRequest):
-    """Text-to-speech (1 token). Returns base64-encoded MP3 audio."""
+    """Text-to-speech ($0.005 = 0.5 tokens in USD credits). Returns base64-encoded MP3 audio."""
     import base64 as _b64
 
     if not tts.TTS_AVAILABLE:
@@ -3580,10 +3580,10 @@ async def generate_tts(request: Request, data: TTSRequest):
 
     mp3_path = None
     try:
-        # Check balance WITHOUT consuming yet
-        current_balance = await get_user_balance(data.walletAddress)
-        if current_balance < 1:
-            raise HTTPException(status_code=402, detail="Insufficient tokens")
+        # Check USD credits balance (supports decimals — TTS costs $0.005)
+        current_balance = await get_user_credits_usd_balance(data.walletAddress)
+        if current_balance < 0.005:
+            raise HTTPException(status_code=402, detail="Insufficient credits (need $0.005)")
 
         voice_id = tts.resolve_voice(data.voice, text)
 
@@ -3597,10 +3597,10 @@ async def generate_tts(request: Request, data: TTSRequest):
         with open(mp3_path, "rb") as f:
             audio_b64 = _b64.b64encode(f.read()).decode()
 
-        # Only consume tokens if synthesis succeeded
-        consumed = await consume_user_tokens(data.walletAddress, 1, "tts", text[:50])
+        # Only consume credits if synthesis succeeded ($0.005)
+        consumed = await consume_user_credits_usd(data.walletAddress, 0.005, "tts", text[:50])
         if not consumed:
-            raise HTTPException(status_code=402, detail="Insufficient tokens")
+            raise HTTPException(status_code=402, detail="Insufficient credits")
 
         return {
             "success": True,
@@ -3608,7 +3608,7 @@ async def generate_tts(request: Request, data: TTSRequest):
             "contentType": "audio/mpeg",
             "voice": voice_id,
             "characters": len(text[:tts.MAX_CHARS]),
-            "tokensUsed": 1,
+            "costUsd": 0.005,
         }
 
     except HTTPException:

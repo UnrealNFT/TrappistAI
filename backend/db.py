@@ -125,6 +125,91 @@ async def consume_user_tokens(wallet_address: str, tokens: int, gen_type: str, p
             return False
 
 
+async def get_user_credits_usd_balance(wallet_address: str) -> float:
+    """Get user's USD credits balance (credits_usd + tokens converted to USD)."""
+    wallet_normalized = wallet_address.lower().strip()
+    with engine.connect() as conn:
+        result = conn.execute(
+            text("SELECT COALESCE(credits_usd, 0.0), COALESCE(tokens, 0) "
+                 "FROM users WHERE wallet_address = :wallet LIMIT 1"),
+            {"wallet": wallet_normalized}
+        )
+        row = result.fetchone()
+        if not row:
+            return 0.0
+        credits_usd = float(row[0]) if row[0] else 0.0
+        tokens = int(row[1]) if row[1] else 0
+        return credits_usd + (tokens * 0.01)
+
+
+async def consume_user_credits_usd(wallet_address: str, amount_usd: float, gen_type: str, prompt: str) -> bool:
+    """
+    Consume USD credits for generation. Supports decimals (e.g. $0.005).
+    Deducts from credits_usd first, then falls back to tokens (1 token = $0.01).
+    Returns True if successful, False if insufficient balance.
+    """
+    wallet_normalized = wallet_address.lower().strip()
+
+    with engine.connect() as conn:
+        trans = conn.begin()
+        try:
+            result = conn.execute(
+                text("SELECT COALESCE(credits_usd, 0.0), COALESCE(tokens, 0) "
+                     "FROM users WHERE wallet_address = :wallet LIMIT 1"),
+                {"wallet": wallet_normalized}
+            )
+            row = result.fetchone()
+            if not row:
+                trans.rollback()
+                return False
+
+            credits_usd = float(row[0]) if row[0] else 0.0
+            tokens = int(row[1]) if row[1] else 0
+            tokens_as_usd = tokens * 0.01
+            total_available = credits_usd + tokens_as_usd
+
+            if total_available < amount_usd:
+                trans.rollback()
+                return False
+
+            # Deduct from credits_usd first
+            credits_to_use = min(amount_usd, credits_usd)
+            remaining = amount_usd - credits_to_use
+
+            if credits_to_use > 0:
+                conn.execute(
+                    text("UPDATE users SET credits_usd = credits_usd - :amount, "
+                         "updated_at = CURRENT_TIMESTAMP WHERE wallet_address = :wallet"),
+                    {"amount": credits_to_use, "wallet": wallet_normalized}
+                )
+
+            # Fall back to tokens if needed
+            if remaining > 0:
+                tokens_needed = int(round(remaining / 0.01))
+                if tokens_needed > 0:
+                    conn.execute(
+                        text("UPDATE users SET tokens = tokens - :tokens, "
+                             "updated_at = CURRENT_TIMESTAMP WHERE wallet_address = :wallet"),
+                        {"tokens": tokens_needed, "wallet": wallet_normalized}
+                    )
+
+            # Log generation
+            conn.execute(
+                text("INSERT INTO generations (wallet_address, type, prompt, tokens_spent) "
+                     "VALUES (:wallet, :type, :prompt, :tokens)"),
+                {"wallet": wallet_normalized, "type": gen_type,
+                 "prompt": prompt[:500], "tokens": int(round(amount_usd / 0.01))}
+            )
+
+            trans.commit()
+            return True
+
+        except Exception as e:
+            trans.rollback()
+            print(f"[DB] Error consuming USD credits: {e}")
+            return False
+
+
 async def process_payment(wallet_address: str, tx_hash: str, amount_cspr: float, tokens: int, package_name: str) -> bool:
     """
     Process payment: save payment record and credit tokens
