@@ -101,11 +101,13 @@ try:
     import sys
     sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
     from news_search import search_news_fulltext, get_recent_news, format_news_for_chat, get_news_summary_for_ai
-    from db import get_db_pool
+    from db import get_db_pool, get_user_credits_usd_balance, consume_user_credits_usd
     NEWS_AVAILABLE = True
 except ImportError as e:
     print(f"⚠️ News search not available: {e}")
     NEWS_AVAILABLE = False
+    get_user_credits_usd_balance = None
+    consume_user_credits_usd = None
 
 # Live on-demand RSS headlines (fallback when the news DB is empty).
 # Uses the lightweight live_news module (feedparser only) so it works even if
@@ -2898,21 +2900,21 @@ async def on_free_message(update: Update, context) -> None:
             if USE_POSTGRES:
                 wallet = get_wallet_by_telegram_id_pg(uid) or ""
                 logger.info(f"🔑 Trappy Credit: uid={uid}, wallet={wallet[:10] if wallet else 'NONE'}...")
-            # Check credits by wallet ($0.005 per call)
+            # Check credits by wallet ($0.005 per call) — same system as image generation
             if USE_POSTGRES and wallet:
-                balance = get_credits_usd_by_wallet(wallet)
-                logger.info(f"💰 Trappy Credit: balance=${balance['total_usd_equivalent']:.3f} for wallet={wallet[:10]}...")
-                if balance["total_usd_equivalent"] < 0.005:
+                balance = await get_user_credits_usd_balance(wallet)
+                logger.info(f"💰 Trappy Credit: balance=${balance:.3f} for wallet={wallet[:10]}...")
+                if balance < 0.005:
                     await update.message.reply_text(
                         "❌ Insufficient credits for Trappy ($0.005/call).\n"
                         "Top up at trappist.land or use /llm to switch to Trappy Free (Groq)."
                     )
                     return
             answer = await run_trappy_credit(uid, prompt, context.bot, update.effective_chat.id, wallet)
-            # Deduct credits by wallet
+            # Deduct credits — same system as image generation (db.py)
             if USE_POSTGRES and wallet:
-                result = consume_credits_usd_by_wallet(wallet, 0.005)
-                logger.info(f"💸 Trappy Credit: deduct result={result.get('success')}, msg={result.get('message')}")
+                result = await consume_user_credits_usd(wallet, 0.005, "llm", prompt[:50])
+                logger.info(f"💸 Trappy Credit: deduct result={result}, wallet={wallet[:10]}...")
                 if not result.get("success"):
                     logger.warning("⚠️ Failed to deduct $0.005 from wallet %s: %s", wallet[:10], result.get("message"))
             # msg is None in Trappy mode — send the answer directly

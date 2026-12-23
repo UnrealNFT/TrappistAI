@@ -27,16 +27,32 @@ from credit_client import CreditClient
 from credit_toolbox import CreditToolbox, CREDIT_TOOLS
 from telegram_chat import TelegramChat
 
-# System prompt for credits mode — same as x402 but "credits" instead of "x402/CSPR"
-_DEFAULT_SYSTEM_PROMPT = X402_SYSTEM_PROMPT.replace(
-    "You pay for everything yourself with x402 (CSPR), no account needed.",
-    "You pay for everything with your trappist.land credits (no CSPR needed).",
-).replace(
-    "Everything I do is paid from your wallet with x402.",
-    "Everything I do is paid with your trappist.land credits.",
-)
-
-SYSTEM_PROMPT = os.getenv("TRAPPY_SYSTEM_PROMPT") or _DEFAULT_SYSTEM_PROMPT
+# System prompt for credits mode — derive from x402 prompt, replacing x402/CSPR mentions
+_x402_prompt = os.getenv("TRAPPY_SYSTEM_PROMPT", "")
+if _x402_prompt:
+    # Derive credits prompt from the x402 one (replace x402/CSPR mentions)
+    SYSTEM_PROMPT = _x402_prompt.replace(
+        "You pay for everything yourself with x402 (CSPR), no account needed.",
+        "You pay for everything with your trappist.land credits (no CSPR needed).",
+    ).replace(
+        "Everything I do is paid from your wallet with x402.",
+        "Everything I do is paid with your trappist.land credits.",
+    ).replace(
+        "via x402 (CSPR micropayments)",
+        "via trappist.land credits (USD)",
+    ).replace(
+        "x402 payment infrastructure and AI agent tools",
+        "AI agent tools",
+    )
+else:
+    # No TRAPPY_SYSTEM_PROMPT set — use the default (already credits-flavoured)
+    SYSTEM_PROMPT = X402_SYSTEM_PROMPT.replace(
+        "You pay for everything yourself with x402 (CSPR), no account needed.",
+        "You pay for everything with your trappist.land credits (no CSPR needed).",
+    ).replace(
+        "Everything I do is paid from your wallet with x402.",
+        "Everything I do is paid with your trappist.land credits.",
+    )
 
 BACKEND_API = os.getenv("BACKEND_API_URL", os.getenv("TRAPPIST_API", "https://trappistai-backend.onrender.com"))
 
