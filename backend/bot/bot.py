@@ -2897,9 +2897,11 @@ async def on_free_message(update: Update, context) -> None:
             wallet = ""
             if USE_POSTGRES:
                 wallet = get_wallet_by_telegram_id_pg(uid) or ""
+                logger.info(f"🔑 Trappy Credit: uid={uid}, wallet={wallet[:10] if wallet else 'NONE'}...")
             # Check credits by wallet ($0.005 per call)
             if USE_POSTGRES and wallet:
                 balance = get_credits_usd_by_wallet(wallet)
+                logger.info(f"💰 Trappy Credit: balance=${balance['total_usd_equivalent']:.3f} for wallet={wallet[:10]}...")
                 if balance["total_usd_equivalent"] < 0.005:
                     await update.message.reply_text(
                         "❌ Insufficient credits for Trappy ($0.005/call).\n"
@@ -2910,6 +2912,7 @@ async def on_free_message(update: Update, context) -> None:
             # Deduct credits by wallet
             if USE_POSTGRES and wallet:
                 result = consume_credits_usd_by_wallet(wallet, 0.005)
+                logger.info(f"💸 Trappy Credit: deduct result={result.get('success')}, msg={result.get('message')}")
                 if not result.get("success"):
                     logger.warning("⚠️ Failed to deduct $0.005 from wallet %s: %s", wallet[:10], result.get("message"))
             # msg is None in Trappy mode — send the answer directly

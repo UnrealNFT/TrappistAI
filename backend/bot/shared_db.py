@@ -172,6 +172,11 @@ def get_wallet_by_telegram_id_pg(telegram_user_id: int) -> str:
     """
     Get wallet address for a Telegram user from PostgreSQL.
     Returns wallet address or empty string if not found/verified.
+    
+    Searches by:
+    1. users WHERE telegram_user_id = X AND telegram_verified = TRUE
+    2. telegram_verification WHERE telegram_user_id = X AND verified = TRUE
+    3. users WHERE telegram_user_id = X (any row, even unverified)
     """
     if not DATABASE_URL:
         return ""
@@ -179,11 +184,36 @@ def get_wallet_by_telegram_id_pg(telegram_user_id: int) -> str:
     try:
         with get_pg_connection() as conn:
             with conn.cursor() as cur:
+                # Try direct in users (verified)
                 cur.execute("""
                     SELECT wallet_address 
                     FROM users 
                     WHERE telegram_user_id = %s 
                       AND telegram_verified = TRUE
+                    LIMIT 1
+                """, (telegram_user_id,))
+                result = cur.fetchone()
+                if result:
+                    return result[0]
+                
+                # Fallback: telegram_verification table
+                cur.execute("""
+                    SELECT wallet_address 
+                    FROM telegram_verification 
+                    WHERE telegram_user_id = %s 
+                      AND verified = TRUE
+                    LIMIT 1
+                """, (telegram_user_id,))
+                result = cur.fetchone()
+                if result:
+                    return result[0]
+                
+                # Last resort: any row in users with this telegram_user_id
+                cur.execute("""
+                    SELECT wallet_address 
+                    FROM users 
+                    WHERE telegram_user_id = %s
+                    ORDER BY credits_usd DESC, updated_at DESC
                     LIMIT 1
                 """, (telegram_user_id,))
                 result = cur.fetchone()

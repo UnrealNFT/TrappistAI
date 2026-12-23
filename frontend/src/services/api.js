@@ -14,7 +14,7 @@ const api = axios.create({
 
 export const getBalance = async (walletAddress) => {
   const { data } = await api.get(`/api/user/${walletAddress}/balance`)
-  return `$${data.total_usd.toFixed(2)} USD`
+  return `$${data.total_usd.toFixed(3)} USD`
 }
 
 export const getPaymentHistory = async (walletAddress) => {
