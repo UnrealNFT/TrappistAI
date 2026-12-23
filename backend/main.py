@@ -3118,10 +3118,10 @@ async def partner_generate_image(
     wallet = PARTNER_WALLETS.get(api_key)
     if not wallet:
         raise HTTPException(status_code=401, detail="Invalid API key")
-    tokens_needed = 2 if data.model in ("dev", "kontext") else 1
-    current_balance = await get_user_balance(wallet)
-    if current_balance < tokens_needed:
-        raise HTTPException(status_code=402, detail="Insufficient tokens")
+    cost_usd = 0.03 if data.model in ("dev", "kontext") else 0.01
+    current_balance = await get_user_credits_usd_balance(wallet)
+    if current_balance < cost_usd:
+        raise HTTPException(status_code=402, detail="Insufficient credits")
     try:
         if data.model == "kontext":
             if not data.image_url:
@@ -3131,15 +3131,15 @@ async def partner_generate_image(
             url = wavespeed.generate_image_hd(data.prompt)
         else:
             url = wavespeed.generate_image(data.prompt)
-        consumed = await consume_user_tokens(wallet, tokens_needed, "image", data.prompt)
+        consumed = await consume_user_credits_usd(wallet, cost_usd, "image", data.prompt)
         if not consumed:
-            raise HTTPException(status_code=402, detail="Insufficient tokens")
+            raise HTTPException(status_code=402, detail="Insufficient credits")
         return {
             "success": True,
             "url": url,
             "model": data.model,
-            "tokensUsed": tokens_needed,
-            "remainingBalance": current_balance - tokens_needed,
+            "costUsd": cost_usd,
+            "remainingBalance": current_balance - cost_usd,
         }
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
@@ -3148,12 +3148,12 @@ async def partner_generate_image(
 @app.post("/api/generate/image")
 @limiter.limit("30/minute")
 async def generate_image(request: Request, data: GenerateImageRequest):
-    """Generate image with FLUX.1-schnell (1 token)"""
+    """Generate image with FLUX.1-schnell ($0.01)"""
     try:
-        # Check balance WITHOUT consuming yet
-        current_balance = await get_user_balance(data.walletAddress)
-        if current_balance < 1:
-            raise HTTPException(status_code=402, detail="Insufficient tokens")
+        # Check USD credits balance WITHOUT consuming yet
+        current_balance = await get_user_credits_usd_balance(data.walletAddress)
+        if current_balance < 0.01:
+            raise HTTPException(status_code=402, detail="Insufficient credits (need $0.01)")
         
         # Generate image FIRST
         try:
@@ -3161,19 +3161,19 @@ async def generate_image(request: Request, data: GenerateImageRequest):
                 None, wavespeed.generate_image, data.prompt
             )
         except Exception as gen_error:
-            # API failed - DON'T consume tokens
+            # API failed - DON'T consume credits
             print(f"❌ Image generation failed: {gen_error}")
             raise HTTPException(status_code=500, detail=f"Generation failed: {str(gen_error)}")
 
-        # Only consume tokens if generation succeeded
-        consumed = await consume_user_tokens(data.walletAddress, 1, "image", data.prompt)
+        # Only consume credits if generation succeeded
+        consumed = await consume_user_credits_usd(data.walletAddress, 0.01, "image", data.prompt)
         if not consumed:
-            raise HTTPException(status_code=402, detail="Insufficient tokens")
+            raise HTTPException(status_code=402, detail="Insufficient credits")
         
         return {
             "success": True,
             "url": url,
-            "tokensUsed": 1
+            "costUsd": 0.01,
         }
         
     except HTTPException:
@@ -3184,11 +3184,11 @@ async def generate_image(request: Request, data: GenerateImageRequest):
 @app.post("/api/generate/edit-image")
 @limiter.limit("20/minute")
 async def generate_edit_image(request: Request, data: EditImageRequest):
-    """Edit an image with FLUX Kontext Dev ($0.03 = 3 tokens)"""
+    """Edit an image with FLUX Kontext Dev ($0.03)"""
     try:
-        current_balance = await get_user_balance(data.walletAddress)
-        if current_balance < 3:
-            raise HTTPException(status_code=402, detail="Insufficient tokens (need 3)")
+        current_balance = await get_user_credits_usd_balance(data.walletAddress)
+        if current_balance < 0.03:
+            raise HTTPException(status_code=402, detail="Insufficient credits (need $0.03)")
 
         if not data.imageUrl or not data.imageUrl.startswith("http"):
             raise HTTPException(status_code=400, detail="imageUrl required (must be a valid https URL)")
@@ -3203,11 +3203,11 @@ async def generate_edit_image(request: Request, data: EditImageRequest):
             print(f"❌ Edit image failed: {gen_error}")
             raise HTTPException(status_code=500, detail=f"Edit failed: {str(gen_error)}")
 
-        consumed = await consume_user_tokens(data.walletAddress, 3, "edit_image", data.prompt)
+        consumed = await consume_user_credits_usd(data.walletAddress, 0.03, "edit_image", data.prompt)
         if not consumed:
-            raise HTTPException(status_code=402, detail="Insufficient tokens")
+            raise HTTPException(status_code=402, detail="Insufficient credits")
 
-        return {"success": True, "url": url, "tokensUsed": 3}
+        return {"success": True, "url": url, "costUsd": 0.03}
     except HTTPException:
         raise
     except Exception as e:
@@ -3216,11 +3216,11 @@ async def generate_edit_image(request: Request, data: EditImageRequest):
 @app.post("/api/generate/remove-background")
 @limiter.limit("20/minute")
 async def generate_remove_background(request: Request, data: RemoveBackgroundRequest):
-    """Remove the background of an image ($0.015 = 2 tokens)"""
+    """Remove the background of an image ($0.015)"""
     try:
-        current_balance = await get_user_balance(data.walletAddress)
-        if current_balance < 2:
-            raise HTTPException(status_code=402, detail="Insufficient tokens (need 2)")
+        current_balance = await get_user_credits_usd_balance(data.walletAddress)
+        if current_balance < 0.015:
+            raise HTTPException(status_code=402, detail="Insufficient credits (need $0.015)")
 
         if not data.imageUrl or not data.imageUrl.startswith("http"):
             raise HTTPException(status_code=400, detail="imageUrl required (must be a valid https URL)")
@@ -3233,11 +3233,11 @@ async def generate_remove_background(request: Request, data: RemoveBackgroundReq
             print(f"❌ Remove background failed: {gen_error}")
             raise HTTPException(status_code=500, detail=f"Background removal failed: {str(gen_error)}")
 
-        consumed = await consume_user_tokens(data.walletAddress, 2, "remove_bg", "remove background")
+        consumed = await consume_user_credits_usd(data.walletAddress, 0.015, "remove_bg", "remove background")
         if not consumed:
-            raise HTTPException(status_code=402, detail="Insufficient tokens")
+            raise HTTPException(status_code=402, detail="Insufficient credits")
 
-        return {"success": True, "url": url, "tokensUsed": 2}
+        return {"success": True, "url": url, "costUsd": 0.015}
     except HTTPException:
         raise
     except Exception as e:
@@ -3246,18 +3246,18 @@ async def generate_remove_background(request: Request, data: RemoveBackgroundReq
 @app.post("/api/generate/music")
 @limiter.limit("10/minute")
 async def generate_music(request: Request, data: GenerateMusicRequest):
-    """Generate music with HeartMuLa or MiniMax (15 tokens flat, both engines)
+    """Generate music with HeartMuLa or MiniMax ($0.35 flat, both engines)
     
     Returns job_id immediately. Use GET /api/jobs/{job_id} to check status.
     Generation runs in background and can take 2-10 minutes.
     """
     try:
-        tokens_needed = 15  # flat for both engines (parity TG bot + x402 $0.35)
+        cost_usd = 0.35  # flat for both engines (parity TG bot + x402)
         
-        # Check balance WITHOUT consuming yet
-        current_balance = await get_user_balance(data.walletAddress)
-        if current_balance < tokens_needed:
-            raise HTTPException(status_code=402, detail="Insufficient tokens")
+        # Check USD credits balance WITHOUT consuming yet
+        current_balance = await get_user_credits_usd_balance(data.walletAddress)
+        if current_balance < cost_usd:
+            raise HTTPException(status_code=402, detail="Insufficient credits (need $0.35)")
         
         # Create job and return immediately
         job_id = create_job("music")
@@ -3269,7 +3269,7 @@ async def generate_music(request: Request, data: GenerateMusicRequest):
             data.lyrics,
             data.tags,
             data.quality,
-            tokens_needed
+            cost_usd
         ))
         
         return {
@@ -3292,7 +3292,7 @@ async def _generate_music_background(
     lyrics: str,
     tags: str,
     quality: str,
-    tokens_needed: int
+    cost_usd: float
 ):
     """Background task for music generation"""
     try:
@@ -3327,25 +3327,25 @@ async def _generate_music_background(
                             None, wavespeed.generate_music_minimax, lyrics, tags
                         )
                         fallback_used = True
-                        tokens_needed = 15  # flat pricing (parity)
+                        cost_usd = 0.35  # flat pricing (parity)
         except Exception as gen_error:
-            # Both failed - DON'T consume tokens
+            # Both failed - DON'T consume credits
             print(f"❌ Music generation failed completely: {gen_error}")
             update_job(job_id, "failed", error=f"Generation failed: {str(gen_error)}")
             return
         
-        # Only consume tokens if generation succeeded
-        consumed = await consume_user_tokens(
-            wallet_address, tokens_needed, "music", f"{tags[:50]}..."
+        # Only consume credits if generation succeeded
+        consumed = await consume_user_credits_usd(
+            wallet_address, cost_usd, "music", f"{tags[:50]}..."
         )
         if not consumed:
             # Edge case: balance changed during generation
-            update_job(job_id, "failed", error="Insufficient tokens (balance changed)")
+            update_job(job_id, "failed", error="Insufficient credits (balance changed)")
             return
         
         result = {
             "url": url,
-            "tokensUsed": tokens_needed
+            "costUsd": cost_usd
         }
         
         # Notify if fallback was used
@@ -3362,18 +3362,18 @@ async def _generate_music_background(
 @app.post("/api/generate/3d")
 @limiter.limit("20/minute")
 async def generate_3d(request: Request, data: Generate3DRequest):
-    """Generate 3D model (25 tokens without texture, 35 with texture)
+    """Generate 3D model ($0.50 without texture, $0.75 with texture)
     
     Returns job_id immediately. Use GET /api/jobs/{job_id} to check status.
     Generation runs in background and can take 5-10 minutes.
     """
     try:
-        tokens_needed = 35 if data.withTexture else 25
+        cost_usd = 0.75 if data.withTexture else 0.50
         
-        # Check balance WITHOUT consuming yet
-        current_balance = await get_user_balance(data.walletAddress)
-        if current_balance < tokens_needed:
-            raise HTTPException(status_code=402, detail="Insufficient tokens")
+        # Check USD credits balance WITHOUT consuming yet
+        current_balance = await get_user_credits_usd_balance(data.walletAddress)
+        if current_balance < cost_usd:
+            raise HTTPException(status_code=402, detail=f"Insufficient credits (need ${cost_usd})")
         
         # Create job and return immediately
         job_id = create_job("3d")
@@ -3384,7 +3384,7 @@ async def generate_3d(request: Request, data: Generate3DRequest):
             data.walletAddress,
             data.imageUrl,
             data.withTexture,
-            tokens_needed
+            cost_usd
         ))
         
         return {
@@ -3406,7 +3406,7 @@ async def _generate_3d_background(
     wallet_address: str,
     image_url: str,
     with_texture: bool,
-    tokens_needed: int
+    cost_usd: float
 ):
     """Background task for 3D generation"""
     try:
@@ -3423,22 +3423,22 @@ async def _generate_3d_background(
                     None, wavespeed.generate_3d_from_image, image_url
                 )
         except Exception as gen_error:
-            # Generation failed - DON'T consume tokens
+            # Generation failed - DON'T consume credits
             print(f"❌ 3D generation failed: {gen_error}")
             update_job(job_id, "failed", error=f"Generation failed: {str(gen_error)}")
             return
         
-        # Only consume tokens if generation succeeded
-        consumed = await consume_user_tokens(
-            wallet_address, tokens_needed, "3d", f"texture={with_texture}"
+        # Only consume credits if generation succeeded
+        consumed = await consume_user_credits_usd(
+            wallet_address, cost_usd, "3d", f"texture={with_texture}"
         )
         if not consumed:
-            update_job(job_id, "failed", error="Insufficient tokens (balance changed)")
+            update_job(job_id, "failed", error="Insufficient credits (balance changed)")
             return
         
         result = {
             "url": url,
-            "tokensUsed": tokens_needed
+            "costUsd": cost_usd
         }
         
         update_job(job_id, "completed", result=result)
@@ -3466,12 +3466,12 @@ async def generate_video(request: Request, data: GenerateVideoRequest):
         if data.aspectRatio not in ("16:9", "9:16", "1:1"):
             raise HTTPException(status_code=400, detail="aspectRatio must be 16:9, 9:16 or 1:1")
 
-        tokens_needed = 25 if data.duration <= 5 else 50
+        cost_usd = 1.0 if data.duration >= 10 else 0.50
 
-        # Check balance WITHOUT consuming yet
-        current_balance = await get_user_balance(data.walletAddress)
-        if current_balance < tokens_needed:
-            raise HTTPException(status_code=402, detail="Insufficient tokens")
+        # Check USD credits balance WITHOUT consuming yet
+        current_balance = await get_user_credits_usd_balance(data.walletAddress)
+        if current_balance < cost_usd:
+            raise HTTPException(status_code=402, detail=f"Insufficient credits (need ${cost_usd})")
 
         # Create job and return immediately
         job_id = create_job("video")
@@ -3484,7 +3484,7 @@ async def generate_video(request: Request, data: GenerateVideoRequest):
             data.duration,
             data.aspectRatio,
             data.audio,
-            tokens_needed,
+            cost_usd,
         ))
 
         return {
@@ -3509,7 +3509,7 @@ async def _generate_video_background(
     duration: int,
     aspect_ratio: str,
     audio: bool,
-    tokens_needed: int
+    cost_usd: float
 ):
     """Background task for video generation"""
     try:
@@ -3533,17 +3533,17 @@ async def _generate_video_background(
                     ),
                 )
         except Exception as gen_error:
-            # Generation failed - DON'T consume tokens
+            # Generation failed - DON'T consume credits
             print(f"❌ Video generation failed: {gen_error}")
             update_job(job_id, "failed", error=f"Generation failed: {str(gen_error)}")
             return
 
-        # Only consume tokens if generation succeeded
-        consumed = await consume_user_tokens(
-            wallet_address, tokens_needed, "video", f"{duration}s {aspect_ratio} audio={audio}"
+        # Only consume credits if generation succeeded
+        consumed = await consume_user_credits_usd(
+            wallet_address, cost_usd, "video", f"{duration}s {aspect_ratio} audio={audio}"
         )
         if not consumed:
-            update_job(job_id, "failed", error="Insufficient tokens (balance changed)")
+            update_job(job_id, "failed", error="Insufficient credits (balance changed)")
             return
 
         result = {
@@ -3551,7 +3551,7 @@ async def _generate_video_background(
             "duration": duration,
             "aspectRatio": aspect_ratio,
             "audio": audio,
-            "tokensUsed": tokens_needed
+            "costUsd": cost_usd
         }
 
         update_job(job_id, "completed", result=result)
