@@ -362,16 +362,30 @@ def consume_credits_usd_by_wallet(wallet_address: str, amount_usd: float, admin_
                 credits_usd, tokens = float(result[0]), int(result[1])
                 usd_consumed, tokens_consumed = 0.0, 0
 
+                # Total available = credits_usd + tokens converted to USD
+                tokens_as_usd = tokens * 0.01
+                total_available = credits_usd + tokens_as_usd
+
+                if total_available < amount_usd:
+                    conn.commit()
+                    return {"success": False, "message": "Insufficient balance",
+                            "credits_usd_remaining": float(credits_usd), "tokens_remaining": int(tokens),
+                            "cost_breakdown": {"usd_consumed": 0.0, "tokens_consumed": 0}}
+
                 if credits_usd >= amount_usd:
                     cur.execute("UPDATE users SET credits_usd = credits_usd - %s WHERE wallet_address = %s",
                                 (amount_usd, wallet))
                     usd_consumed = amount_usd
                 else:
+                    # Use all credits_usd first, then fall back to tokens
                     if credits_usd > 0:
                         cur.execute("UPDATE users SET credits_usd = 0 WHERE wallet_address = %s", (wallet,))
                         usd_consumed = credits_usd
                     remaining = amount_usd - usd_consumed
-                    tokens_needed = int(remaining / 0.01)
+                    # Convert remaining USD to tokens (round up so we don't undercharge)
+                    tokens_needed = int(round(remaining / 0.01))
+                    if tokens_needed < 1:
+                        tokens_needed = 1  # minimum 1 token for fractional USD
                     if tokens >= tokens_needed:
                         cur.execute("UPDATE users SET tokens = tokens - %s WHERE wallet_address = %s",
                                     (tokens_needed, wallet))
@@ -528,7 +542,9 @@ def consume_credits_usd_pg(telegram_user_id: int, amount_usd: float, admin_usern
                     
                     # Priority 2: Fall back to tokens (1 token = $0.01)
                     remaining_cost = amount_usd - usd_consumed
-                    tokens_needed = int(remaining_cost / 0.01)  # Round up implicitly
+                    tokens_needed = int(round(remaining_cost / 0.01))
+                    if tokens_needed < 1:
+                        tokens_needed = 1  # minimum 1 token for fractional USD
                     
                     if tokens >= tokens_needed:
                         cur.execute(
