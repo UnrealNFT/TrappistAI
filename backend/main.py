@@ -500,6 +500,51 @@ async def root():
 async def health():
     return {"status": "healthy"}
 
+
+# ============================================
+# X (Twitter) OpenGraph image proxy
+# ============================================
+
+from fastapi.responses import HTMLResponse
+
+@app.get("/x/{image_path:path}")
+async def x_og_image(image_path: str):
+    """Serve an HTML page with OpenGraph metadata so X shows the image inline.
+
+    Usage: https://trappist.land/x/<cloudfront-or-r2-image-url>
+    X will scrape this page and display the image as a card.
+    """
+    # Reconstruct the full image URL from the path
+    if image_path.startswith("http"):
+        image_url = image_path
+    else:
+        image_url = f"https://{image_path}"
+
+    # Trappist.land page title for the card
+    title = "Piranewz - Crypto News by TrappistAI"
+
+    html = f"""<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta property="og:title" content="{title}">
+    <meta property="og:description" content="AI-generated crypto news illustration by Piranewz">
+    <meta property="og:image" content="{image_url}">
+    <meta property="og:image:width" content="768">
+    <meta property="og:image:height" content="768">
+    <meta property="og:type" content="article">
+    <meta property="og:site_name" content="Piranewz">
+    <meta name="twitter:card" content="summary_large_image">
+    <meta name="twitter:title" content="{title}">
+    <meta name="twitter:image" content="{image_url}">
+    <title>{title}</title>
+</head>
+<body style="margin:0;padding:0;background:#0a0a0a;display:flex;align-items:center;justify-content:center;min-height:100vh">
+    <img src="{image_url}" alt="Piranewz AI illustration" style="max-width:100%;max-height:100vh;object-fit:contain">
+</body>
+</html>"""
+    return HTMLResponse(content=html)
+
 # ============================================
 # USER BALANCE
 # ============================================
