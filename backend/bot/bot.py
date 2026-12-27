@@ -2998,7 +2998,8 @@ async def _run_trappy_billed(update: Update, context, uid: int, prompt: str, att
 async def on_free_file(update: Update, context) -> None:
     """A photo or a document sent to Trappy (credits mode): read it, then answer like a normal Trappy message."""
     msg = update.message
-    if not msg or not (msg.photo or msg.document) or run_trappy_credit_file is None:
+    if not msg or not (msg.photo or msg.document or msg.voice or msg.audio or msg.video or msg.video_note) \
+            or run_trappy_credit_file is None:
         return
     if await get_llm_agent(update, context) != "trappy":
         return
@@ -4148,7 +4149,8 @@ def main():
     # Handler texte libre — doit être en DERNIER (priorité basse, le wizard /music passe avant)
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, on_free_message))
     # Photos / files sent to Trappy (wizards above take theirs first; captions starting with / are commands)
-    app.add_handler(MessageHandler((filters.PHOTO | filters.Document.ALL) & ~filters.CaptionRegex(r"^/"), on_free_file))
+    app.add_handler(MessageHandler((filters.PHOTO | filters.Document.ALL | filters.VOICE | filters.AUDIO | filters.VIDEO | filters.VIDEO_NOTE)
+        & ~filters.CaptionRegex(r"^/"), on_free_file))
 
     # Background news fetcher: continuously store articles so none are lost from the feed
     _start_news_fetcher_daemon()

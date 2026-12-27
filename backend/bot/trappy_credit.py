@@ -176,15 +176,18 @@ def _file_message(incoming, caption: str, image_url: str) -> dict:
     """The user message carrying a file. Images are inlined for the model; document text is marked as data."""
     caption = caption.strip()
     if incoming.kind == "image":
-        text = (f"The user sent an image. Their message: {caption or '(no message)'}. "
-                "If there is no message, describe what you see briefly and ask what they want to do with it.")
+        if incoming.text:  # scanned PDF: pages as images
+            text = (f"The user sent the PDF {incoming.name}. {incoming.text} Their message: {caption or '(no message)'}. "
+                    "Read the pages. If there is no message, summarize them and ask what they want to do.")
+        else:
+            text = (f"The user sent an image. Their message: {caption or '(no message)'}. "
+                    "If there is no message, describe what you see briefly and ask what they want to do with it.")
         if image_url:
             text += f" [The image is hosted at {image_url}: use this URL with edit_image, remove_background, a website or a 3D/video job.]"
-        b64 = base64.b64encode(incoming.jpeg).decode()
-        return {"role": "user", "content": [
-            {"type": "text", "text": text},
-            {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{b64}"}},
-        ]}
+        parts = [{"type": "text", "text": text}]
+        for jpeg in incoming.jpegs:
+            parts.append({"type": "image_url", "image_url": {"url": "data:image/jpeg;base64," + base64.b64encode(jpeg).decode()}})
+        return {"role": "user", "content": parts}
     return {"role": "user", "content": (
         f"The user attached a file: {incoming.name}. Their message: "
         f"{caption or '(no message: summarize the file and ask what they want to do with it)'}\n\n"
@@ -214,9 +217,9 @@ async def run_trappy_credit_file(user_id: int, incoming, caption: str, bot, chat
     chat = TelegramChat(bot, chat_id)
 
     image_url = ""
-    if incoming.kind == "image":
+    if incoming.kind == "image" and not incoming.text:  # a single photo, not the pages of a scanned PDF
         try:
-            image_url = await toolbox.client.reupload_permanent_bytes(incoming.jpeg, ".jpg")
+            image_url = await toolbox.client.reupload_permanent_bytes(incoming.jpegs[0], ".jpg")
             toolbox.store_asset(chat_id, "user_image", image_url)
         except Exception as exc:
             log.warning("could not host the user's image: %s", exc)
