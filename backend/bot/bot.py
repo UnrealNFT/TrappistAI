@@ -85,15 +85,17 @@ except ImportError as e:
 # Import Trappy Credit (agent loop with free tools, credits mode)
 try:
     from trappy_credit import (
-        run_trappy_credit, reset_conversation as trappy_reset, on_credit_callback,
+        run_trappy_credit, run_trappy_credit_file, reset_conversation as trappy_reset, on_credit_callback,
         cmd_save_session as trappy_save_session,
         cmd_load_session as trappy_load_session,
         cmd_list_sessions as trappy_list_sessions,
     )
+    from credit_files import read_attachment, UnsupportedFile
     print("✅ trappy_credit.py imported successfully")
 except ImportError as e:
     print(f"⚠️ trappy_credit.py import failed: {e}")
     run_trappy_credit = None
+    run_trappy_credit_file = None
     trappy_reset = None
     on_credit_callback = None
     trappy_save_session = None
@@ -2945,9 +2947,9 @@ def _trappy_rate_limited(uid: int) -> bool:
     return False
 
 
-async def _run_trappy_billed(update: Update, context, uid: int, prompt: str) -> str | None:
+async def _run_trappy_billed(update: Update, context, uid: int, prompt: str, attachment=None) -> str | None:
     """Run one Trappy call: charge first (atomic), refund if the agent fails. Returns the answer, or None if
-    the user was already told why nothing ran."""
+    the user was already told why nothing ran. `attachment` is a credit_files.Incoming (image or document)."""
     wallet = (get_wallet_by_telegram_id_pg(uid) or "") if USE_POSTGRES else ""
     if not wallet:
         await update.message.reply_text(
@@ -2978,7 +2980,11 @@ async def _run_trappy_billed(update: Update, context, uid: int, prompt: str) -> 
             )
             return None
         try:
-            answer = await run_trappy_credit(uid, prompt, context.bot, update.effective_chat.id, wallet)
+            if attachment is not None:
+                answer = await run_trappy_credit_file(
+                    uid, attachment, update.message.caption or "", context.bot, update.effective_chat.id, wallet)
+            else:
+                answer = await run_trappy_credit(uid, prompt, context.bot, update.effective_chat.id, wallet)
         except Exception:
             await add_credits_usd(wallet, TRAPPY_CALL_COST_USD)
             logger.exception("Trappy failed, refunded $%s to %s", TRAPPY_CALL_COST_USD, wallet[:10])
@@ -2987,6 +2993,33 @@ async def _run_trappy_billed(update: Update, context, uid: int, prompt: str) -> 
         if answer.startswith("❌") or answer.startswith("Je n'ai pas pu générer"):
             await add_credits_usd(wallet, TRAPPY_CALL_COST_USD)
         return answer
+
+
+async def on_free_file(update: Update, context) -> None:
+    """A photo or a document sent to Trappy (credits mode): read it, then answer like a normal Trappy message."""
+    msg = update.message
+    if not msg or not (msg.photo or msg.document) or run_trappy_credit_file is None:
+        return
+    if await get_llm_agent(update, context) != "trappy":
+        return
+    uid = update.effective_user.id
+    try:
+        incoming = await read_attachment(msg, context.bot)
+    except UnsupportedFile as e:
+        await msg.reply_text(f"📎 {e}")
+        return
+    except Exception:
+        logger.exception("Could not read the attachment")
+        await msg.reply_text("❌ I could not download this file — you were not charged. Please try again.")
+        return
+    try:
+        answer = await _run_trappy_billed(update, context, uid, msg.caption or incoming.name, attachment=incoming)
+    except Exception as e:
+        logger.exception("Trappy file handler error")
+        await msg.reply_text(f"❌ Error: {str(e)[:200]}")
+        return
+    if answer:
+        await msg.reply_text(f"🤖 {answer[:4000]}")
 
 
 async def cmd_myid(update: Update, context) -> None:
@@ -4114,6 +4147,8 @@ def main():
         app.add_handler(CommandHandler("sessions", trappy_list_sessions))
     # Handler texte libre — doit être en DERNIER (priorité basse, le wizard /music passe avant)
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, on_free_message))
+    # Photos / files sent to Trappy (wizards above take theirs first; captions starting with / are commands)
+    app.add_handler(MessageHandler((filters.PHOTO | filters.Document.ALL) & ~filters.CaptionRegex(r"^/"), on_free_file))
 
     # Background news fetcher: continuously store articles so none are lost from the feed
     _start_news_fetcher_daemon()

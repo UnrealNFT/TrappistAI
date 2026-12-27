@@ -49,5 +49,8 @@ edge-tts>=6.1.12
 # Image reframing for /video (crop start/end image to chosen aspect ratio)
 Pillow>=10.0.0
 
+# Reading PDFs sent to Trappy (credits mode)
+pypdf>=4.0.0
+
 # Trappy Agent (Casper signing + x402 payments)
 cryptography>=42.0
