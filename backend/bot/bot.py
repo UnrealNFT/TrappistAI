@@ -1905,7 +1905,7 @@ async def cmd_reset_trappy(update: Update, context) -> None:
     uid = update.effective_user.id
     _conv_history.pop(uid, None)
     if trappy_reset is not None:
-        trappy_reset(uid)
+        trappy_reset(update.effective_chat.id)
     await update.message.reply_text("🧠 Conversation reset. Fresh start!")
 
 

@@ -124,21 +124,12 @@ def _sync_assets(chat_id: int) -> None:
         _user_assets[chat_id] = toolbox.assets.get(chat_id, {})
 
 
-async def run_trappy_credit(user_id: int, prompt: str, bot, chat_id: int, wallet: str = "") -> str:
-    """Run the Trappy agent loop with all tools (free + paid via credits). Returns the final answer.
-
-    Same flow as Trappy x402: Agent + Toolbox + Memory, with a CreditClient that pays
-    with tokens instead of x402.
-    """
-    if not wallet:
-        return "❌ No wallet linked. Go to trappist.land/profile to link your Telegram."
-
+def _ensure_runtime(chat_id: int, wallet: str = ""):
+    """Get or create the per-chat toolbox/agent (also needed by /save /load /reset right after a restart)."""
     settings = _build_settings(wallet)
     settings.data_dir.mkdir(parents=True, exist_ok=True)
-    http = _get_http()
-
-    # Get or create the per-chat toolbox
     if chat_id not in _toolboxes:
+        http = _get_http()
         client = CreditClient(BACKEND_API, wallet, http)
         trust = TrustedPrograms(settings.data_dir / "trusted_programs.json")
         llm = LLM(settings, http)
@@ -151,12 +142,23 @@ async def run_trappy_credit(user_id: int, prompt: str, bot, chat_id: int, wallet
             llm, _toolboxes[chat_id], _memories[chat_id],
             tools=CREDIT_TOOLS,
         )
-
     toolbox = _toolboxes[chat_id]
-    agent = _agents[chat_id]
-    # Update the wallet in case it changed
-    toolbox.user_wallet = wallet
-    toolbox.client.wallet = wallet  # type: ignore[attr-defined]
+    if wallet:
+        toolbox.user_wallet = wallet
+        toolbox.client.wallet = wallet  # type: ignore[attr-defined]
+    return toolbox, _agents[chat_id]
+
+
+async def run_trappy_credit(user_id: int, prompt: str, bot, chat_id: int, wallet: str = "") -> str:
+    """Run the Trappy agent loop with all tools (free + paid via credits). Returns the final answer.
+
+    Same flow as Trappy x402: Agent + Toolbox + Memory, with a CreditClient that pays
+    with tokens instead of x402.
+    """
+    if not wallet:
+        return "❌ No wallet linked. Go to trappist.land/profile to link your Telegram."
+
+    toolbox, agent = _ensure_runtime(chat_id, wallet)
 
     chat = TelegramChat(bot, chat_id)
     try:
@@ -167,20 +169,11 @@ async def run_trappy_credit(user_id: int, prompt: str, bot, chat_id: int, wallet
     return answer
 
 
-def reset_conversation(user_id: int):
-    """Clear conversation memory for a user (same as x402 /reset)."""
-    # Clear the memory file
-    if user_id in _memories:
-        _memories[user_id].reset(user_id)
-    # Clear the toolbox assets and sites
-    if user_id in _toolboxes:
-        toolbox = _toolboxes[user_id]
-        toolbox.assets.pop(user_id, None)
-        toolbox._save_assets()
-        toolbox.active_jobs.pop(user_id, None)
-        import shutil
-        shutil.rmtree(toolbox.sites._dir(user_id), ignore_errors=True)
-    _user_assets.pop(user_id, None)
+def reset_conversation(chat_id: int):
+    """Clear conversation memory, assets and site of a chat (same as x402 /reset). Saved sessions are kept."""
+    toolbox, _ = _ensure_runtime(chat_id)
+    toolbox.session_reset(chat_id)
+    _user_assets.pop(chat_id, None)
 
 
 async def on_credit_callback(update, context) -> None:
@@ -194,6 +187,12 @@ async def on_credit_callback(update, context) -> None:
     action, _, value = (query.data or "").partition(":")
     chat_id, user_id = update.effective_chat.id, update.effective_user.id
     chat = TelegramChat(context.bot, chat_id)
+
+    if action == "ses":
+        toolbox, agent = _ensure_runtime(chat_id)
+        await _session_button(update, context, toolbox)
+        _sync_assets(chat_id)
+        return
 
     toolbox = _toolboxes.get(chat_id)
     if toolbox is None:
@@ -248,169 +247,98 @@ async def on_credit_callback(update, context) -> None:
         )
         if "error" in result:
             await chat.say(f"Could not publish: {result['error']}")
-    elif action == "ses":
-        await _session_button(update, context, chat, toolbox, agent)
     _sync_assets(chat_id)
 
 
 # ---------------------------------------------------------------------------
-# Session commands (/save, /load, /sessions) — same as Trappy x402
+# Session commands (/save, /load, /sessions): thin wrappers over CreditToolbox.session_*
 # ---------------------------------------------------------------------------
 
-def _sessions_dir() -> Path:
-    settings = _build_settings("")
-    d = settings.data_dir / "sessions"
-    d.mkdir(parents=True, exist_ok=True)
-    return d
+def _sessions_dashboard(toolbox: CreditToolbox, chat_id: int):
+    from telegram import InlineKeyboardButton, InlineKeyboardMarkup
+    sessions = toolbox.session_list(chat_id)
+    keyboard = [
+        [InlineKeyboardButton("🆕 New session", callback_data="ses:new")],
+        [InlineKeyboardButton("💾 Save current session", callback_data="ses:save")],
+    ]
+    for name, size in sessions[:10]:
+        keyboard.append([
+            InlineKeyboardButton(f"📂 {name} ({max(1, size // 1024)} KB)", callback_data=f"ses:load:{name}"),
+            InlineKeyboardButton("🗑️", callback_data=f"ses:del:{name}"),
+        ])
+    keyboard.append([InlineKeyboardButton("❌ Close", callback_data="ses:close")])
+    text = "📂 Session Dashboard\n\n"
+    text += (f"{len(sessions)} saved session(s). Tap to load, 🗑️ to delete." if sessions
+             else "No saved sessions yet. Tap 💾 to save the current one.")
+    return text, InlineKeyboardMarkup(keyboard)
 
 
 async def cmd_save_session(update, context) -> None:
-    """Save the current Trappy Credit conversation to a named session."""
-    name = " ".join(context.args or []).strip()
-    if not name:
-        await update.message.reply_text("Usage: /save <name> — saves the current conversation")
-        return
-    safe = "".join(c for c in name if c.isalnum() or c in "-_ ")[:50].strip().replace(" ", "_")
-    if not safe:
-        await update.message.reply_text("Invalid name. Use letters, numbers, - or _")
-        return
+    """/save [name]: save the current conversation (auto-named if no name is given)."""
     chat_id = update.effective_chat.id
-    memory = _memories.get(chat_id)
-    if memory is None:
-        await update.message.reply_text("No active Trappy conversation to save. Send a message first.")
+    toolbox, _ = _ensure_runtime(chat_id)
+    result = toolbox.session_save(chat_id, " ".join(context.args or []))
+    if "error" in result:
+        await update.message.reply_text(f"❌ {result['error']}")
         return
-    import json as _json
-    src = memory._path(chat_id)
-    if not src.exists():
-        await update.message.reply_text("Nothing to save — the conversation is empty.")
-        return
-    data = _json.loads(src.read_text(encoding="utf-8"))
-    toolbox = _toolboxes.get(chat_id)
-    if toolbox:
-        assets = toolbox.get_assets(chat_id)
-        if assets:
-            data["assets"] = assets
-    dst = _sessions_dir() / f"{safe}.json"
-    dst.write_text(_json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
-    asset_count = len(data.get("assets", {}))
     await update.message.reply_text(
-        f"✅ Session saved as '{safe}' ({asset_count} assets). Use /load {safe} to restore it."
+        f"✅ Session saved as '{result['name']}' ({result['assets']} assets). Use /load {result['name']} to restore it."
     )
 
 
 async def cmd_load_session(update, context) -> None:
-    """Load a saved Trappy Credit session by name."""
+    """/load <name>: restore a saved session. Without a name, show the dashboard."""
+    chat_id = update.effective_chat.id
+    toolbox, _ = _ensure_runtime(chat_id)
     name = " ".join(context.args or []).strip()
     if not name:
-        await update.message.reply_text("Usage: /load <name> — loads a saved conversation")
+        text, markup = _sessions_dashboard(toolbox, chat_id)
+        await update.message.reply_text(text, reply_markup=markup)
         return
-    safe = "".join(c for c in name if c.isalnum() or c in "-_ ")[:50].strip().replace(" ", "_")
-    src = _sessions_dir() / f"{safe}.json"
-    if not src.exists():
-        await update.message.reply_text(f"❌ Session '{safe}' not found. Use /sessions to list saved conversations.")
+    result = toolbox.session_load(chat_id, name)
+    if "error" in result:
+        await update.message.reply_text(f"❌ {result['error']}")
         return
-    chat_id = update.effective_chat.id
-    import json as _json
-    data = _json.loads(src.read_text(encoding="utf-8"))
-    assets = data.pop("assets", {})
-    # Restore assets into the toolbox
-    toolbox = _toolboxes.get(chat_id)
-    if toolbox and assets:
-        toolbox.assets[chat_id] = assets
-        toolbox._save_assets()
-    # Restore conversation into memory
-    memory = _memories.get(chat_id)
-    if memory:
-        mem_path = memory._path(chat_id)
-        mem_path.parent.mkdir(parents=True, exist_ok=True)
-        mem_path.write_text(_json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
-    asset_count = len(assets)
+    _sync_assets(chat_id)
     await update.message.reply_text(
-        f"✅ Session '{safe}' loaded. History restored.\n"
-        f"📦 Assets restored: {asset_count}"
+        f"✅ Session '{result['name']}' loaded. History restored.\n📦 Assets restored: {result['assets']}"
     )
 
 
 async def cmd_list_sessions(update, context) -> None:
-    """List all saved Trappy Credit sessions."""
-    from telegram import InlineKeyboardButton, InlineKeyboardMarkup
-    sessions_dir = _sessions_dir()
-    files = sorted(sessions_dir.glob("*.json"), key=lambda p: p.stat().st_mtime, reverse=True) if sessions_dir.exists() else []
-    keyboard = []
-    keyboard.append([InlineKeyboardButton("🆕 New session", callback_data="ses:new")])
-    keyboard.append([InlineKeyboardButton("💾 Save current session", callback_data="ses:save")])
-    if files:
-        for f in files[:10]:
-            size_kb = f.stat().st_size / 1024
-            keyboard.append([
-                InlineKeyboardButton(f"📂 {f.stem} ({size_kb:.0f} KB)", callback_data=f"ses:load:{f.stem}"),
-                InlineKeyboardButton("🗑️", callback_data=f"ses:del:{f.stem}"),
-            ])
-    keyboard.append([InlineKeyboardButton("❌ Close", callback_data="ses:close")])
-    text = "📂 *Session Dashboard*\n\n"
-    if files:
-        text += f"{len(files)} saved session(s). Tap to load, 🗑️ to delete."
-    else:
-        text += "No saved sessions yet. Tap 💾 to save the current one."
-    await update.message.reply_text(text, reply_markup=InlineKeyboardMarkup(keyboard), parse_mode="Markdown")
+    """/sessions: session dashboard."""
+    chat_id = update.effective_chat.id
+    toolbox, _ = _ensure_runtime(chat_id)
+    text, markup = _sessions_dashboard(toolbox, chat_id)
+    await update.message.reply_text(text, reply_markup=markup)
 
 
-async def _session_button(update, context, chat, toolbox, agent) -> None:
-    """Handle session dashboard button callbacks (ses:save, ses:load, ses:del, ses:new, ses:close)."""
+async def _session_button(update, context, toolbox: CreditToolbox) -> None:
+    """Dashboard callbacks: ses:save, ses:load:<name>, ses:del:<name>, ses:new, ses:close."""
     query = update.callback_query
-    data = query.data or ""
-    parts = data.split(":", 2)
+    parts = (query.data or "").split(":", 2)
     action = parts[1] if len(parts) > 1 else ""
     name = parts[2] if len(parts) > 2 else ""
     chat_id = update.effective_chat.id
 
     if action == "close":
         await query.edit_message_reply_markup(reply_markup=None)
-        await query.answer("Closed")
     elif action == "new":
-        # Reset the conversation
         reset_conversation(chat_id)
         await query.edit_message_text("🆕 New session started. Send me a message.")
     elif action == "save":
-        # Save with a default name
-        import time as _t
-        safe = f"session_{int(_t.time())}"
-        memory = _memories.get(chat_id)
-        if memory:
-            import json as _json
-            src = memory._path(chat_id)
-            if src.exists():
-                data = _json.loads(src.read_text(encoding="utf-8"))
-                if toolbox:
-                    assets = toolbox.get_assets(chat_id)
-                    if assets:
-                        data["assets"] = assets
-                dst = _sessions_dir() / f"{safe}.json"
-                dst.write_text(_json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
-                await query.edit_message_text(f"✅ Session saved as '{safe}'.")
-                return
-        await query.edit_message_text("Nothing to save — the conversation is empty.")
+        result = toolbox.session_save(chat_id)
+        if "error" in result:
+            await query.edit_message_text(f"❌ {result['error']}")
+        else:
+            await query.edit_message_text(f"✅ Session saved as '{result['name']}'.")
     elif action == "load":
-        src = _sessions_dir() / f"{name}.json"
-        if not src.exists():
-            await query.answer("Session not found")
-            return
-        import json as _json
-        data = _json.loads(src.read_text(encoding="utf-8"))
-        assets = data.pop("assets", {})
-        if toolbox and assets:
-            toolbox.assets[chat_id] = assets
-            toolbox._save_assets()
-        memory = _memories.get(chat_id)
-        if memory:
-            mem_path = memory._path(chat_id)
-            mem_path.parent.mkdir(parents=True, exist_ok=True)
-            mem_path.write_text(_json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
-        await query.edit_message_text(f"✅ Session '{name}' loaded. History restored.")
+        result = toolbox.session_load(chat_id, name)
+        if "error" in result:
+            await query.edit_message_text(f"❌ {result['error']}")
+        else:
+            await query.edit_message_text(f"✅ Session '{result['name']}' loaded. History restored.")
     elif action == "del":
-        src = _sessions_dir() / f"{name}.json"
-        if src.exists():
-            src.unlink()
-        await query.answer(f"Deleted '{name}'")
-        # Refresh the list
-        await cmd_list_sessions.__wrapped__(update, context) if hasattr(cmd_list_sessions, '__wrapped__') else None
+        toolbox.session_delete(chat_id, name)
+        text, markup = _sessions_dashboard(toolbox, chat_id)
+        await query.edit_message_text(text, reply_markup=markup)

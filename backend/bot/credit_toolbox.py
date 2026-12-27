@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import shutil
 from decimal import Decimal
 from pathlib import Path
 
@@ -225,83 +226,103 @@ class CreditToolbox(Toolbox):
                 pass
         return {"public_key": pk, "cspr_cloud": cloud_results, "rpc": rpc_results}
 
-    # --- Sessions (credits-only: save/load/list conversations) ---
+    # --- Sessions (credits-only: save/load/list/delete conversations) ---
+    # Everything lives on disk under <data_dir>/sessions/<chat_id>/<name>.json so it works after a restart
+    # and one chat can never see another chat's sessions. Used by the LLM tools AND the /save /load /sessions commands.
+
+    @staticmethod
+    def safe_session_name(name: str) -> str:
+        return "".join(c for c in str(name) if c.isalnum() or c in "-_ ")[:50].strip().replace(" ", "_")
+
+    def _sessions_dir(self, chat_id: int) -> Path:
+        return self.settings.data_dir / "sessions" / str(int(chat_id))
+
+    def _memory_path(self, chat_id: int) -> Path:
+        return self.settings.data_dir / "memory" / f"{int(chat_id)}.json"
+
+    def session_save(self, chat_id: int, name: str = "") -> dict:
+        """Snapshot conversation + assets + site. Returns {"name", "assets"} or {"error"}."""
+        import time
+        safe = self.safe_session_name(name) if name else f"session_{int(time.time())}"
+        if not safe:
+            return {"error": "Invalid name. Use letters, numbers, - or _"}
+        try:
+            messages = json.loads(self._memory_path(chat_id).read_text(encoding="utf-8")).get("messages", [])
+        except (OSError, ValueError):
+            messages = []
+        if not messages:
+            return {"error": "Nothing to save: the conversation is empty."}
+        assets = dict(self.get_assets(chat_id))
+        site = self.sites.load(chat_id)
+        data = {"messages": messages, "assets": assets,
+                "site": {"html": site.html, "url": site.url} if site else {}}
+        folder = self._sessions_dir(chat_id)
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / f"{safe}.json").write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+        return {"name": safe, "assets": len(assets)}
+
+    def session_load(self, chat_id: int, name: str) -> dict:
+        safe = self.safe_session_name(name)
+        path = self._sessions_dir(chat_id) / f"{safe}.json"
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {"error": f"No session named '{safe or name}'. Use /sessions to see saved sessions."}
+        mem = self._memory_path(chat_id)
+        mem.parent.mkdir(parents=True, exist_ok=True)
+        mem.write_text(json.dumps({"messages": data.get("messages", [])}, ensure_ascii=False, indent=1), encoding="utf-8")
+        self.assets[chat_id] = dict(data.get("assets", {}))
+        self._save_assets()
+        shutil.rmtree(self.sites._dir(chat_id), ignore_errors=True)
+        site = data.get("site") or {}
+        if site.get("html"):
+            from trappy.website import Site
+            self.sites.save(chat_id, Site(site["html"], site.get("url", "")))
+        self.active_jobs.pop(chat_id, None)
+        return {"name": safe, "assets": len(self.assets[chat_id])}
+
+    def session_list(self, chat_id: int) -> list[tuple[str, int]]:
+        """[(name, size_bytes)], newest first."""
+        folder = self._sessions_dir(chat_id)
+        if not folder.exists():
+            return []
+        files = sorted(folder.glob("*.json"), key=lambda f: f.stat().st_mtime, reverse=True)
+        return [(f.stem, f.stat().st_size) for f in files]
+
+    def session_delete(self, chat_id: int, name: str) -> bool:
+        path = self._sessions_dir(chat_id) / f"{self.safe_session_name(name)}.json"
+        if path.exists():
+            path.unlink()
+            return True
+        return False
+
+    def session_reset(self, chat_id: int) -> None:
+        """Forget the conversation, the assets, the jobs and the site of this chat (saved sessions are kept)."""
+        self._memory_path(chat_id).unlink(missing_ok=True)
+        self.assets.pop(chat_id, None)
+        self._save_assets()
+        self.active_jobs.pop(chat_id, None)
+        shutil.rmtree(self.sites._dir(chat_id), ignore_errors=True)
 
     async def _save_session(self, args, chat_id, user_id, chat) -> dict:
-        """Save the current conversation + assets to a named session."""
-        import json, time
-        name = str(args.get("name", "")).strip() or f"session_{int(time.time())}"
-        # Read the current memory for this chat
-        messages = self._session_memory_load(chat_id)
-        assets = self.get_assets(chat_id)
-        site = self.sites.load(chat_id)
-        site_data = {"html": site.html, "url": site.url} if site else {}
-        sessions = self._session_load_all(chat_id)
-        sessions[name] = {"messages": messages, "assets": assets, "site": site_data}
-        self._session_save_all(chat_id, sessions)
-        return {"saved": True, "name": name,
-                "note": f"Session saved as '{name}'. Use load_session to restore it later."}
+        result = self.session_save(chat_id, str(args.get("name", "")))
+        if "error" in result:
+            return result
+        return {"saved": True, "name": result["name"],
+                "note": f"Session saved as '{result['name']}'. Use load_session to restore it later."}
 
     async def _load_session(self, args, chat_id, user_id, chat) -> dict:
-        """Load a saved session by name."""
         name = str(args.get("name", "")).strip()
         if not name:
             return {"error": "Give a session name to load"}
-        sessions = self._session_load_all(chat_id)
-        if name not in sessions:
-            return {"error": f"No session named '{name}'. Use list_sessions to see saved sessions."}
-        session = sessions[name]
-        # Restore memory
-        self._session_memory_save(chat_id, session.get("messages", []))
-        # Restore assets
-        self.assets[chat_id] = session.get("assets", {})
-        self._save_assets()
-        # Restore site
-        site_data = session.get("site", {})
-        if site_data and site_data.get("html"):
-            from trappy.website import Site
-            self.sites.save(chat_id, Site(site_data["html"], site_data.get("url", "")))
-        return {"loaded": True, "name": name,
-                "note": f"Session '{name}' loaded. Continue chatting."}
+        result = self.session_load(chat_id, name)
+        if "error" in result:
+            return result
+        return {"loaded": True, "name": result["name"],
+                "note": f"Session '{result['name']}' loaded. Continue chatting."}
 
     async def _list_sessions(self, args, chat_id, user_id, chat) -> dict:
-        """List all saved sessions for this chat."""
-        sessions = self._session_load_all(chat_id)
-        if not sessions:
+        names = [n for n, _ in self.session_list(chat_id)]
+        if not names:
             return {"sessions": [], "note": "No saved sessions yet. Use save_session to save one."}
-        return {"sessions": list(sessions.keys()), "count": len(sessions)}
-
-    def _session_path(self, chat_id: int) -> Path:
-        return self.settings.data_dir / "sessions" / f"{chat_id}.json"
-
-    def _session_load_all(self, chat_id: int) -> dict:
-        try:
-            return json.loads(self._session_path(chat_id).read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            return {}
-
-    def _session_save_all(self, chat_id: int, sessions: dict) -> None:
-        path = self._session_path(chat_id)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(sessions, ensure_ascii=False, indent=1), encoding="utf-8")
-
-    def _session_memory_load(self, chat_id: int) -> list:
-        """Load messages from the memory file (if a Memory is wired)."""
-        # The Memory instance is managed by the agent, not the toolbox.
-        # We read the file directly to snapshot the current conversation.
-        try:
-            from trappy.memory import Memory
-            # The memory directory is set by the caller; we use the same data_dir
-            mem_path = self.settings.data_dir / "memory" / f"{chat_id}.json"
-            return json.loads(mem_path.read_text(encoding="utf-8")).get("messages", [])
-        except (OSError, ValueError):
-            return []
-
-    def _session_memory_save(self, chat_id: int, messages: list) -> None:
-        """Write messages to the memory file."""
-        try:
-            mem_path = self.settings.data_dir / "memory" / f"{chat_id}.json"
-            mem_path.parent.mkdir(parents=True, exist_ok=True)
-            mem_path.write_text(json.dumps({"messages": messages}, ensure_ascii=False, indent=1), encoding="utf-8")
-        except OSError:
-            pass
+        return {"sessions": names, "count": len(names)}
