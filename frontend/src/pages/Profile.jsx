@@ -1,11 +1,10 @@
 import { useState, useEffect } from 'react'
-import { User, Link as LinkIcon, CheckCircle, X, Loader2, ExternalLink, Image as ImageIcon, Music, Box, Calendar, Play } from 'lucide-react'
+import { User, Link as LinkIcon, CheckCircle, X, Loader2, ExternalLink, Image as ImageIcon, Music, Box, Calendar, Play, MessageSquare, Globe } from 'lucide-react'
 import { getProfileInfo, linkTelegram, verifyTelegramCode, unlinkTelegram } from '../services/api'
 import MediaViewer from '../components/MediaViewer'
 
 export default function Profile({ wallet }) {
-  // Tab state - 2 tabs only
-  const [activeTab, setActiveTab] = useState('telegram') // telegram, gallery
+  const [activeTab, setActiveTab] = useState('telegram') // telegram, gallery, sessions
   const [selected, setSelected] = useState(null)
   
   // Telegram state
@@ -24,10 +23,15 @@ export default function Profile({ wallet }) {
   const [tokensLoading, setTokensLoading] = useState(false)
   const [tokensError, setTokensError] = useState(null)
 
+  // Trappy sessions saved from Telegram
+  const [sessions, setSessions] = useState([])
+  const [sessionsLoading, setSessionsLoading] = useState(false)
+
   useEffect(() => {
     if (wallet) {
       loadProfile()
       fetchTokens()
+      fetchSessions()
     }
   }, [wallet])
 
@@ -62,6 +66,21 @@ export default function Profile({ wallet }) {
       setTokensError(err.message)
     } finally {
       setTokensLoading(false)
+    }
+  }
+
+  const fetchSessions = async () => {
+    try {
+      setSessionsLoading(true)
+      const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:8000'
+      const response = await fetch(`${API_URL}/api/trappy/sessions/${wallet}`)
+      if (!response.ok) throw new Error('Failed to fetch sessions')
+      const data = await response.json()
+      setSessions(data.sessions || [])
+    } catch (err) {
+      console.error('Error fetching sessions:', err)
+    } finally {
+      setSessionsLoading(false)
     }
   }
 
@@ -202,6 +221,17 @@ export default function Profile({ wallet }) {
           >
             <ImageIcon className="w-4 h-4 inline mr-2" />
             My Gallery ({tokens.length})
+          </button>
+          <button
+            onClick={() => setActiveTab('sessions')}
+            className={`flex-1 px-6 py-3 rounded-lg font-medium transition ${
+              activeTab === 'sessions'
+                ? 'bg-green-600 text-white'
+                : 'text-gray-400 hover:text-white hover:bg-gray-800'
+            }`}
+          >
+            <MessageSquare className="w-4 h-4 inline mr-2" />
+            Trappy Sessions ({sessions.length})
           </button>
         </div>
 
@@ -456,6 +486,67 @@ export default function Profile({ wallet }) {
                         <Play className="w-4 h-4" />
                         {token.assetType === 'image' ? 'View' : token.assetType === 'music' ? 'Play' : 'View 3D'}
                       </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        {activeTab === 'sessions' && (
+          <div>
+            <div className="mb-6">
+              <h2 className="text-2xl font-bold text-white mb-2">💬 Trappy Sessions</h2>
+              <p className="text-gray-400">
+                Sessions saved with /save in Telegram. Restore one with <code>/load name</code> and keep working on it.
+              </p>
+            </div>
+
+            {sessionsLoading ? (
+              <div className="flex items-center justify-center py-20">
+                <Loader2 className="w-8 h-8 animate-spin text-green-400" />
+              </div>
+            ) : sessions.length === 0 ? (
+              <div className="text-center py-20">
+                <MessageSquare className="w-16 h-16 mx-auto mb-4 text-gray-600" />
+                <h3 className="text-xl font-bold text-white mb-2">No saved sessions</h3>
+                <p className="text-gray-400">Send /save to Trappy in Telegram to keep a project and come back to it later.</p>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                {sessions.map((item) => (
+                  <div key={item.name} className="bg-gray-900/50 border border-gray-800 rounded-lg p-4">
+                    <h3 className="font-bold text-white mb-1 break-words">{item.title}</h3>
+                    <div className="text-sm text-gray-400 mb-3 flex items-center gap-2">
+                      <Calendar className="w-3 h-3" />
+                      {formatDate(item.updatedAt)} · {item.messageCount} messages
+                    </div>
+                    <code className="block text-xs text-green-400 bg-black/40 rounded px-2 py-1 mb-3 break-all">
+                      /load {item.name}
+                    </code>
+                    <div className="flex flex-wrap gap-2">
+                      {item.siteUrl && (
+                        <a
+                          href={item.siteUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="px-3 py-1 bg-green-600 hover:bg-green-700 text-white rounded text-sm flex items-center gap-1"
+                        >
+                          <Globe className="w-3 h-3" /> Website
+                        </a>
+                      )}
+                      {Object.entries(item.assets).map(([kind, url]) => (
+                        <a
+                          key={kind}
+                          href={url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="px-3 py-1 bg-gray-800 hover:bg-gray-700 text-gray-200 rounded text-sm"
+                        >
+                          {kind}
+                        </a>
+                      ))}
                     </div>
                   </div>
                 ))}

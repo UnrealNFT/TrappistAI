@@ -7,6 +7,7 @@ returned as if it were permanent: if both hosts fail, the caller gets an error a
 from __future__ import annotations
 
 import re
+from urllib.parse import urlparse
 
 import requests
 
@@ -15,6 +16,12 @@ import r2_storage
 CATBOX_API = "https://catbox.moe/user/api.php"
 _EXT_RE = re.compile(r"^\.[a-z0-9]{1,5}$")
 _ASSET_TYPES = {
+    ".mp3": "music", ".wav": "music", ".mp4": "video", ".webm": "video", ".glb": "3d", ".gltf": "3d",
+}
+
+
+ASSET_TYPE_BY_EXT = {
+    ".png": "image", ".jpg": "image", ".jpeg": "image", ".webp": "image",
     ".mp3": "music", ".wav": "music", ".mp4": "video", ".webm": "video", ".glb": "3d", ".gltf": "3d",
 }
 
@@ -47,3 +54,18 @@ def store_permanent(data: bytes, ext: str | None = ".png") -> str:
     if not url:
         raise StorageError("No permanent host available (R2 and catbox both failed)")
     return url
+
+
+def is_permanent_url(url: str) -> bool:
+    """True only for URLs on our own hosts (R2 public bucket, catbox), so a gallery cannot point anywhere else."""
+    try:
+        parsed = urlparse(url or "")
+    except ValueError:
+        return False
+    if parsed.scheme != "https" or not parsed.hostname:
+        return False
+    host = parsed.hostname.lower()
+    if host == "catbox.moe" or host.endswith(".catbox.moe"):
+        return True
+    r2_host = (urlparse(r2_storage.R2_PUBLIC_URL).hostname or "").lower()
+    return bool(r2_host) and host == r2_host

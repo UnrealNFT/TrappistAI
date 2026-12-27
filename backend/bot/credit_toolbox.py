@@ -119,6 +119,7 @@ class CreditToolbox(Toolbox):
         super().__init__(settings, key=None, client=client, trust=trust,
                          network_of=network_of, llm=llm, network_setter=network_setter)
         self.user_wallet = user_wallet
+        self._site_tasks: set = set()
 
     async def run(self, name: str, args: dict, *, chat_id: int, user_id: int, chat) -> dict:
         # Block transfer_cspr — it's x402-only
@@ -313,7 +314,32 @@ class CreditToolbox(Toolbox):
         folder = self._sessions_dir(chat_id)
         folder.mkdir(parents=True, exist_ok=True)
         (folder / f"{safe}.json").write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+        self._publish_session(safe, messages, assets, site)
         return {"name": safe, "assets": len(assets)}
+
+    def _publish_to_site(self, coro_factory) -> None:
+        """Fire and forget a call to the website backend; skipped outside an event loop (unit tests)."""
+        import asyncio
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            return
+        task = asyncio.ensure_future(coro_factory())
+        self._site_tasks.add(task)
+        task.add_done_callback(self._site_tasks.discard)
+
+    def _publish_session(self, name: str, messages: list, assets: dict, site) -> None:
+        """Show a summary of the session (name, site, permanent links) on the user's website profile."""
+        push = getattr(self.client, "push_session", None)
+        if push is None:
+            return
+        import re
+        title = name.replace("_", " ")
+        if site is not None:
+            found = re.search(r"<title[^>]*>(.*?)</title>", site.html or "", re.S | re.I)
+            if found:
+                title = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", "", found.group(1))).strip() or title
+        self._publish_to_site(lambda: push(name, title, len(messages), site.url if site else "", assets))
 
     def session_load(self, chat_id: int, name: str) -> dict:
         safe = self.safe_session_name(name)
@@ -347,6 +373,9 @@ class CreditToolbox(Toolbox):
         path = self._sessions_dir(chat_id) / f"{self.safe_session_name(name)}.json"
         if path.exists():
             path.unlink()
+            drop = getattr(self.client, "drop_session", None)
+            if drop is not None:
+                self._publish_to_site(lambda: drop(path.stem))
             return True
         return False
 

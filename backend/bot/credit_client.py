@@ -7,12 +7,19 @@ tokens from the user's balance. No CSPR private key, no x402 payment — just cr
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from dataclasses import dataclass
 
 import httpx
 
 log = logging.getLogger(__name__)
+
+_ASSET_TYPE_BY_EXT = {
+    ".png": "image", ".jpg": "image", ".jpeg": "image", ".webp": "image",
+    ".mp3": "music", ".wav": "music", ".mp4": "video", ".webm": "video", ".glb": "3d", ".gltf": "3d",
+}
+_MAX_TRACKED = 200
 
 
 class CreditError(Exception):
@@ -70,6 +77,24 @@ class CreditClient:
         self.base_url = base_url.rstrip("/")
         self.wallet = wallet
         self.http = http or httpx.AsyncClient(timeout=180)
+        # temporary url -> prompt, job id -> prompt: lets a permanent upload land in the gallery with its prompt
+        self._prompts: dict[str, str] = {}
+        self._job_prompts: dict[str, str] = {}
+        # temporary url -> upload task, so approving an image never uploads (or saves) it twice
+        self._permanent: dict[str, asyncio.Future] = {}
+        self._background: set[asyncio.Task] = set()
+
+    @staticmethod
+    def _remember(store: dict, key: str, value: str) -> None:
+        if key:
+            if len(store) >= _MAX_TRACKED:
+                store.pop(next(iter(store)))
+            store[key] = value
+
+    def _spawn(self, coro) -> None:
+        task = asyncio.ensure_future(coro)
+        self._background.add(task)
+        task.add_done_callback(self._background.discard)
 
     async def _post(self, path: str, payload: dict) -> dict:
         try:
@@ -82,6 +107,9 @@ class CreditClient:
 
     async def generate_image(self, prompt: str) -> Image:
         body = await self._post("/api/generate/image", {"walletAddress": self.wallet, "prompt": prompt})
+        self._remember(self._prompts, body["url"], prompt)
+        # Every paid image goes to the private gallery, not only the approved ones (the temporary link expires)
+        self._spawn(self.reupload_permanent(body["url"]))
         return Image(url=body["url"], cost_usd=0.01, payment_tx="credits")
 
     async def edit_image(self, image_url: str, prompt: str) -> Image:
@@ -89,6 +117,7 @@ class CreditClient:
             "/api/generate/edit-image",
             {"walletAddress": self.wallet, "imageUrl": image_url, "prompt": prompt},
         )
+        self._remember(self._prompts, body["url"], f"Edit: {prompt}")
         return Image(url=body["url"], cost_usd=0.03, payment_tx="credits")
 
     async def remove_background(self, image_url: str) -> RemovedBackground:
@@ -96,6 +125,7 @@ class CreditClient:
             "/api/generate/remove-background",
             {"walletAddress": self.wallet, "imageUrl": image_url},
         )
+        self._remember(self._prompts, body["url"], "Background removed")
         return RemovedBackground(url=body["url"], cost_usd=0.015, payment_tx="credits")
 
     async def generate_music(self, lyrics: str = "", tags: str = "electronic, dark, cinematic",
@@ -104,6 +134,7 @@ class CreditClient:
             "/api/generate/music",
             {"walletAddress": self.wallet, "lyrics": lyrics, "tags": tags, "quality": quality},
         )
+        self._remember(self._job_prompts, body.get("job_id", ""), (lyrics or tags)[:300])
         return JobResult(
             job_id=body.get("job_id", ""), cost_usd=0.35, payment_tx="credits",
             note=body.get("note", "Music generation started. Poll the job_id."),
@@ -114,6 +145,7 @@ class CreditClient:
             "/api/generate/3d",
             {"walletAddress": self.wallet, "imageUrl": image_url, "withTexture": with_texture},
         )
+        self._remember(self._job_prompts, body.get("job_id", ""), "3D model")
         return JobResult(
             job_id=body.get("job_id", ""), cost_usd=0.75 if with_texture else 0.50, payment_tx="credits",
             note=body.get("note", "3D generation started. Poll the job_id."),
@@ -126,6 +158,7 @@ class CreditClient:
         if image_url:
             payload["imageUrl"] = image_url
         body = await self._post("/api/generate/video", payload)
+        self._remember(self._job_prompts, body.get("job_id", ""), prompt)
         return JobResult(
             job_id=body.get("job_id", ""), cost_usd=1.0 if duration >= 10 else 0.50, payment_tx="credits",
             note=body.get("note", "Video generation started. Poll the job_id."),
@@ -145,7 +178,11 @@ class CreditClient:
         try:
             response = await self.http.get(f"{self.base_url}/api/jobs/{job_id}", timeout=30)
             if response.status_code == 200:
-                return response.json()
+                job = response.json()
+                result_url = (job.get("result") or {}).get("url", "") if isinstance(job, dict) else ""
+                if job.get("status") == "completed" and result_url and job_id in self._job_prompts:
+                    self._remember(self._prompts, result_url, self._job_prompts[job_id])
+                return job
             return {"status": "error", "error": f"HTTP {response.status_code}"}
         except httpx.HTTPError as exc:
             return {"status": "error", "error": str(exc)}
@@ -194,7 +231,17 @@ class CreditClient:
         raise CreditError("Could not upload the image (all hosts failed)")
 
     async def reupload_permanent(self, url: str) -> str:
-        """Download a file from a temporary URL and re-upload it for a permanent URL."""
+        """Download a file from a temporary URL, re-upload it for a permanent URL and add it to the private gallery."""
+        task = self._permanent.get(url)
+        if task is None:
+            task = asyncio.ensure_future(self._reupload_and_save(url))
+            self._permanent[url] = task
+        result = await task
+        if result == url:
+            self._permanent.pop(url, None)  # failed: allow a retry
+        return result
+
+    async def _reupload_and_save(self, url: str) -> str:
         try:
             resp = await self.http.get(url, timeout=120)
             if resp.status_code != 200:
@@ -207,10 +254,48 @@ class CreditClient:
                 ctype = resp.headers.get("content-type", "")
                 ext = (".mp4" if "video" in ctype else ".mp3" if "audio" in ctype else
                        ".glb" if "gltf" in ctype else ".png" if "png" in ctype else ".jpg")
-            return await self._upload_to_backend(content, ext)
+            permanent = await self._upload_to_backend(content, ext)
         except Exception as exc:
             log.warning("reupload_permanent failed for %s: %s", url, exc)
             return url
+        await self.save_generation(permanent, _ASSET_TYPE_BY_EXT.get(ext, ""), self._prompts.get(url, ""))
+        return permanent
+
+    async def save_generation(self, asset_url: str, asset_type: str, prompt: str = "") -> None:
+        """Best effort: show a permanent asset in the user's private gallery on the website."""
+        if not asset_type:
+            return
+        try:
+            response = await self.http.post(
+                f"{self.base_url}/api/v1/agent/save-generation",
+                json={"wallet": self.wallet, "asset_url": asset_url, "asset_type": asset_type, "prompt": prompt},
+                timeout=30,
+            )
+            if response.status_code != 200:
+                log.warning("gallery save refused (%s): %s", response.status_code, response.text[:200])
+        except Exception as exc:
+            log.warning("gallery save failed: %s", exc)
+
+    async def push_session(self, name: str, title: str, message_count: int, site_url: str, assets: dict) -> None:
+        """Best effort: publish a summary of a saved session so it shows on the website profile."""
+        try:
+            response = await self.http.post(
+                f"{self.base_url}/api/v1/agent/save-session",
+                json={"wallet": self.wallet, "name": name, "title": title, "message_count": message_count,
+                      "site_url": site_url, "assets": assets},
+                timeout=30,
+            )
+            if response.status_code != 200:
+                log.warning("session sync refused (%s): %s", response.status_code, response.text[:200])
+        except Exception as exc:
+            log.warning("session sync failed: %s", exc)
+
+    async def drop_session(self, name: str) -> None:
+        try:
+            await self.http.post(f"{self.base_url}/api/v1/agent/delete-session",
+                                 json={"wallet": self.wallet, "name": name}, timeout=30)
+        except Exception as exc:
+            log.warning("session delete sync failed: %s", exc)
 
     async def reupload_permanent_bytes(self, data: bytes, ext: str = ".mp3") -> str:
         """Upload raw bytes for a permanent URL."""

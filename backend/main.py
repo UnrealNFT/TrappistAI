@@ -244,6 +244,11 @@ async def lifespan(app: FastAPI):
         run_usd_migration()
     except Exception as e:
         print(f"⚠️ USD migration error: {e}")
+
+    try:
+        ensure_trappy_sessions_table()
+    except Exception as e:
+        print(f"⚠️ trappy_sessions table error: {e}")
     
     listener_task = asyncio.create_task(listen_payments())
     print("🚀 CSPR payment listener started")
@@ -313,6 +318,25 @@ class AgentUploadAssetRequest(BaseModel):
     wallet: str
     image_base64: str
     ext: str = ".png"
+
+class AgentSaveGenerationRequest(BaseModel):
+    wallet: str
+    asset_url: str
+    asset_type: str
+    prompt: str = ""
+    telegram_user_id: Optional[int] = None
+
+class AgentSaveSessionRequest(BaseModel):
+    wallet: str
+    name: str
+    title: str = ""
+    message_count: int = 0
+    site_url: str = ""
+    assets: dict = {}
+
+class AgentDeleteSessionRequest(BaseModel):
+    wallet: str
+    name: str
 
 class AgentPaymentProof(BaseModel):
     deployJson: dict
@@ -2607,6 +2631,178 @@ async def agent_upload_asset(
 
 
 # ---------------------------------------------------------------------------
+# TRAPPY CREDITS AGENT: private gallery + saved sessions shown on the website
+# ---------------------------------------------------------------------------
+
+MAX_TRAPPY_SESSIONS_PER_WALLET = 200
+
+
+def ensure_trappy_sessions_table() -> None:
+    """Session summaries pushed by the Telegram worker (no conversation text, only names, links and counts)."""
+    with get_db_session() as session:
+        session.execute(text("""
+            CREATE TABLE IF NOT EXISTS trappy_sessions (
+                wallet_address TEXT NOT NULL,
+                name TEXT NOT NULL,
+                title TEXT,
+                message_count INTEGER DEFAULT 0,
+                site_url TEXT,
+                assets TEXT,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                PRIMARY KEY (wallet_address, name)
+            )
+        """))
+        session.commit()
+
+
+def _require_known_wallet(session, wallet: str) -> str:
+    wallet = (wallet or "").strip()
+    if len(wallet) < 10:
+        raise HTTPException(status_code=400, detail="Invalid wallet address")
+    known = session.execute(
+        text("SELECT 1 FROM users WHERE wallet_address = :w LIMIT 1"), {"w": wallet.lower()}
+    ).fetchone()
+    if not known:
+        raise HTTPException(status_code=404, detail="Unknown wallet")
+    return wallet
+
+
+@app.post("/api/v1/agent/save-generation")
+@limiter.limit("60/minute")
+async def agent_save_generation(request: Request, data: AgentSaveGenerationRequest):
+    """Add a Trappy generation (already on permanent storage) to the user's private gallery."""
+    if data.asset_type not in ("image", "music", "3d", "video"):
+        raise HTTPException(status_code=400, detail="Invalid asset type")
+    if not permanent_storage.is_permanent_url(data.asset_url):
+        raise HTTPException(status_code=400, detail="Only permanent Trappist storage URLs can be saved")
+    try:
+        with get_db_session() as session:
+            wallet = _require_known_wallet(session, data.wallet)
+            existing = session.execute(
+                text("SELECT token_id FROM rwa_tokens WHERE LOWER(wallet_address) = :w AND asset_url = :u LIMIT 1"),
+                {"w": wallet.lower(), "u": data.asset_url},
+            ).fetchone()
+            if existing:
+                return {"success": True, "tokenId": existing[0], "duplicate": True}
+            row = session.execute(text("""
+                INSERT INTO rwa_tokens (
+                    wallet_address, asset_type, ipfs_hash, asset_url,
+                    prompt, model, telegram_user_id, metadata, total_shares, is_public
+                )
+                VALUES (
+                    :wallet, :type, '', :url, :prompt, 'trappy', :telegram_id,
+                    CAST(:metadata AS jsonb), 100, FALSE
+                )
+                RETURNING token_id
+            """), {
+                "wallet": wallet, "type": data.asset_type, "url": data.asset_url,
+                "prompt": (data.prompt or "")[:1000], "telegram_id": data.telegram_user_id,
+                "metadata": json.dumps({"source": "trappy"}),
+            }).fetchone()
+            session.execute(text("""
+                INSERT INTO rwa_ownership (token_id, wallet_address, shares_owned)
+                VALUES (:token_id, :wallet, 100)
+                ON CONFLICT (token_id, wallet_address) DO NOTHING
+            """), {"token_id": row[0], "wallet": wallet})
+            session.commit()
+        return {"success": True, "tokenId": row[0]}
+    except HTTPException:
+        raise
+    except Exception as e:
+        print(f"❌ save-generation error: {e}")
+        raise HTTPException(status_code=500, detail="Could not save the generation")
+
+
+@app.post("/api/v1/agent/save-session")
+@limiter.limit("60/minute")
+async def agent_save_session(request: Request, data: AgentSaveSessionRequest):
+    """Upsert the summary of a saved Trappy session so it shows on the website profile."""
+    name = (data.name or "").strip()[:80]
+    if not name:
+        raise HTTPException(status_code=400, detail="Session name is required")
+    assets = {
+        str(k)[:40]: v for k, v in list((data.assets or {}).items())[:50]
+        if isinstance(v, str) and permanent_storage.is_permanent_url(v)
+    }
+    site_url = data.site_url if (data.site_url or "").startswith("https://") else ""
+    try:
+        with get_db_session() as session:
+            wallet = _require_known_wallet(session, data.wallet)
+            params = {
+                "w": wallet.lower(), "n": name, "t": (data.title or "")[:200],
+                "c": max(0, int(data.message_count)), "s": site_url[:500], "a": json.dumps(assets),
+            }
+            updated = session.execute(text("""
+                UPDATE trappy_sessions
+                SET title = :t, message_count = :c, site_url = :s, assets = :a, updated_at = CURRENT_TIMESTAMP
+                WHERE wallet_address = :w AND name = :n
+            """), params).rowcount
+            if not updated:
+                total = session.execute(
+                    text("SELECT COUNT(*) FROM trappy_sessions WHERE wallet_address = :w"), {"w": wallet.lower()}
+                ).scalar()
+                if total >= MAX_TRAPPY_SESSIONS_PER_WALLET:
+                    raise HTTPException(status_code=409, detail="Too many saved sessions")
+                session.execute(text("""
+                    INSERT INTO trappy_sessions (wallet_address, name, title, message_count, site_url, assets)
+                    VALUES (:w, :n, :t, :c, :s, :a)
+                """), params)
+            session.commit()
+        return {"success": True}
+    except HTTPException:
+        raise
+    except Exception as e:
+        print(f"❌ save-session error: {e}")
+        raise HTTPException(status_code=500, detail="Could not save the session")
+
+
+@app.post("/api/v1/agent/delete-session")
+@limiter.limit("60/minute")
+async def agent_delete_session(request: Request, data: AgentDeleteSessionRequest):
+    try:
+        with get_db_session() as session:
+            session.execute(
+                text("DELETE FROM trappy_sessions WHERE wallet_address = :w AND name = :n"),
+                {"w": data.wallet.strip().lower(), "n": data.name.strip()[:80]},
+            )
+            session.commit()
+        return {"success": True}
+    except Exception as e:
+        print(f"❌ delete-session error: {e}")
+        raise HTTPException(status_code=500, detail="Could not delete the session")
+
+
+@app.get("/api/trappy/sessions/{wallet_address}")
+@limiter.limit("30/minute")
+async def get_trappy_sessions(request: Request, wallet_address: str):
+    """Saved Trappy sessions of a wallet, newest first (summaries only)."""
+    try:
+        with get_db_session() as session:
+            rows = session.execute(text("""
+                SELECT name, title, message_count, site_url, assets, created_at, updated_at
+                FROM trappy_sessions
+                WHERE wallet_address = :w
+                ORDER BY updated_at DESC
+            """), {"w": wallet_address.strip().lower()}).fetchall()
+        sessions = []
+        for name, title, count, site_url, assets, created_at, updated_at in rows:
+            try:
+                assets = json.loads(assets) if assets else {}
+            except ValueError:
+                assets = {}
+            sessions.append({
+                "name": name, "title": title or name, "messageCount": count or 0, "siteUrl": site_url or "",
+                "assets": assets, "createdAt": created_at.isoformat() if created_at else None,
+                "updatedAt": updated_at.isoformat() if updated_at else None,
+            })
+        return {"success": True, "count": len(sessions), "sessions": sessions}
+    except Exception as e:
+        print(f"❌ trappy sessions fetch error: {e}")
+        raise HTTPException(status_code=500, detail="Could not load sessions")
+
+
+# ---------------------------------------------------------------------------
 # AGENT x402 — IMAGE EDIT (FLUX Kontext Dev, $0.02)
 # ---------------------------------------------------------------------------
 
@@ -4126,9 +4322,9 @@ async def get_my_rwa_tokens(request: Request, wallet_address: str):
                     prompt, model, telegram_user_id, cspr_tx_hash, metadata,
                     fractional, total_shares, created_at
                 FROM rwa_tokens
-                WHERE wallet_address = :wallet
+                WHERE LOWER(wallet_address) = :wallet
                 ORDER BY created_at DESC
-            """), {"wallet": wallet_address})
+            """), {"wallet": wallet_address.strip().lower()})
             
             tokens = []
             for row in result:

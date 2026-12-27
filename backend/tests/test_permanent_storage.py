@@ -33,3 +33,12 @@ def test_weird_extensions_are_sanitised(monkeypatch):
     ps.store_permanent(b"x", "/../../etc/passwd")
     ps.store_permanent(b"x", None)
     assert seen == [".png", ".png"]
+
+
+def test_only_our_own_hosts_count_as_permanent(monkeypatch):
+    monkeypatch.setattr(ps.r2_storage, "R2_PUBLIC_URL", "https://pub.r2.example")
+    assert ps.is_permanent_url("https://pub.r2.example/image/a.png")
+    assert ps.is_permanent_url("https://files.catbox.moe/a.png")
+    assert not ps.is_permanent_url("https://evil.example/a.png")
+    assert not ps.is_permanent_url("https://catbox.moe.evil.example/a.png")
+    assert not ps.is_permanent_url("http://files.catbox.moe/a.png")

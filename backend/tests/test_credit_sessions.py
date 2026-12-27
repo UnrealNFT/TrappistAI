@@ -18,6 +18,8 @@ def make_toolbox(tmp_path):
     tb.active_jobs = {}
     tb.sites = SiteStore(tmp_path / "sites")
     tb._assets_path = tmp_path / "assets.json"
+    tb.client = SimpleNamespace()
+    tb._site_tasks = set()
     return tb
 
 
@@ -98,3 +100,30 @@ def test_auto_name_uses_site_title_then_first_request_then_never_overwrites(tmp_
     assert tb.session_save(1)["name"] == "KEPLER_DISCOVERY_Explorez_2"
     write_memory(tmp_path, 2, "yo")
     assert tb.session_save(2)["name"].startswith("session_")
+
+
+def test_saved_sessions_are_published_to_the_website_and_deleted_with_it(tmp_path):
+    import asyncio
+
+    calls = []
+
+    async def push_session(name, title, count, site_url, assets):
+        calls.append(("push", name, title, count, site_url, assets))
+
+    async def drop_session(name):
+        calls.append(("drop", name))
+
+    async def scenario():
+        tb = make_toolbox(tmp_path)
+        tb.client = SimpleNamespace(push_session=push_session, drop_session=drop_session)
+        write_memory(tmp_path, 1, "build me a rocket site please")
+        tb.assets[1] = {"logo": "https://r2/logo.png"}
+        tb.sites.save(1, Site("<title>Rocket</title>", "https://site.example"))
+        name = tb.session_save(1)["name"]
+        tb.session_delete(1, name)
+        await asyncio.gather(*tb._site_tasks)
+        return name
+
+    name = asyncio.run(scenario())
+    assert calls == [("push", name, "Rocket", 1, "https://site.example", {"logo": "https://r2/logo.png"}),
+                     ("drop", name)]
