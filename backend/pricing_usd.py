@@ -42,10 +42,10 @@ GENERATION_PRICES_USD: Dict[str, float] = {
 # CREDIT PACKS (USD) - What users buy
 # ============================================================================
 # User pays $X for X USD credits
-# Example: Starter pack $2.2 = $2.2 credits
+# Example: Starter pack $2 = $2 credits
 
 CREDIT_PACKS_USD: Dict[str, float] = {
-    "starter": 2.20,         # Entry level - 1 music or 220 images
+    "starter": 2.00,         # Entry level - 5 music or 200 images
     "small": 5.00,           # Popular
     "medium": 10.00,         # Good value
 }

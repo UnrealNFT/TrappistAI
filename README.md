@@ -444,7 +444,7 @@ python cspr_listener.py
 - Chat: Free
 
 ### Credit packs
-- Starter $2.20 • Small $5 • Medium $10 (credits are cumulative, a custom amount will come later)
+- Starter $2 • Small $5 • Medium $10 (credits are cumulative, a custom amount will come later)
 
 ### WaveSpeed.ai API Costs
 - FLUX.1-schnell: $0.003

@@ -6,7 +6,7 @@ const BOT_URL = 'https://t.me/TrappistAI_bot'
 
 // Same values as the USD credit packs sold on /buy-credits
 const CREDIT_PACKS = [
-  { name: 'Starter', usd: 2.2 },
+  { name: 'Starter', usd: 2 },
   { name: 'Small', usd: 5 },
   { name: 'Medium', usd: 10, popular: true },
 ]

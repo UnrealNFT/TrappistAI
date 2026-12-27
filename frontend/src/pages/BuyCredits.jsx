@@ -5,7 +5,7 @@ import SEO from '../components/SEO'
 
 // USD Credit Packs (mainnet x402 pricing)
 const PACKAGES = [
-  { name: 'Starter', pack: 'starter', usd: 2.20, popular: false },
+  { name: 'Starter', pack: 'starter', usd: 2.00, popular: false },
   { name: 'Small', pack: 'small', usd: 5.00, popular: false },
   { name: 'Medium', pack: 'medium', usd: 10.00, popular: true },
 ]

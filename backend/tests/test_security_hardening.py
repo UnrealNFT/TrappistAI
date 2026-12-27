@@ -158,9 +158,9 @@ def test_mainnet_credit_pack_needs_a_real_payment_to_the_treasury(node, ledger):
     refused = client.post("/api/v1/agent/buy-credits?pack=starter", headers=node("casper"))
     assert refused.status_code == 400 and ledger["credits"] == []
 
-    ledger["result"] = chain(amount=1_100_000_000_000)  # the pack price (2.20 USD at 0.002) to the treasury
+    ledger["result"] = chain(amount=1_000_000_000_000)  # the pack price (2.00 USD at 0.002) to the treasury
     paid = client.post("/api/v1/agent/buy-credits?pack=starter", headers=node("casper"))
-    assert paid.status_code == 200 and ledger["credits"][0]["amount_usd"] == 2.2
+    assert paid.status_code == 200 and ledger["credits"][0]["amount_usd"] == 2.0
 
 
 def test_testnet_x402_credit_needs_a_real_payment_to_the_treasury(node, ledger, monkeypatch):
