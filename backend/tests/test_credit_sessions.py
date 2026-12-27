@@ -87,3 +87,14 @@ def test_website_writer_hints_low_reasoning_and_falls_back_when_refused(monkeypa
     asyncio.run(llm.chat(original, tools=[]))
     asyncio.run(llm.chat(original, tools=[{"type": "function"}]))
     assert [e for _, e in seen] == [None, None]
+
+
+def test_auto_name_uses_site_title_then_first_request_then_never_overwrites(tmp_path):
+    tb = make_toolbox(tmp_path)
+    write_memory(tmp_path, 1, "fais moi un site pour mon projet lune")
+    assert tb.session_save(1)["name"] == "fais_moi_un_site_pour"
+    tb.sites.save(1, Site("<html><title>KEPLER DISCOVERY — Explorez</title></html>"))
+    assert tb.session_save(1)["name"] == "KEPLER_DISCOVERY_Explorez"
+    assert tb.session_save(1)["name"] == "KEPLER_DISCOVERY_Explorez_2"
+    write_memory(tmp_path, 2, "yo")
+    assert tb.session_save(2)["name"].startswith("session_")

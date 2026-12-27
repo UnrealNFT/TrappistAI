@@ -28,7 +28,7 @@ _SESSION_TOOLS = [
         "type": "function",
         "function": {
             "name": "save_session",
-            "description": "Save the current conversation and assets to a named session for later restoration.",
+            "description": "Save the current conversation, assets and website to a session for later restoration, even months later. Name it after the website, project or token being worked on (e.g. 'Kepler Discovery').",
             "parameters": {
                 "type": "object",
                 "properties": {"name": {"type": "string", "description": "A name for this session"}},
@@ -271,12 +271,29 @@ class CreditToolbox(Toolbox):
     def _memory_path(self, chat_id: int) -> Path:
         return self.settings.data_dir / "memory" / f"{int(chat_id)}.json"
 
+    def _auto_session_name(self, chat_id: int, messages: list, site) -> str:
+        """A readable name: the website title, else the first thing the user asked, else the date. Never overwrites."""
+        import re
+        import time
+        base = ""
+        if site is not None:
+            title = re.search(r"<title[^>]*>(.*?)</title>", site.html or "", re.S | re.I)
+            if title:
+                base = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", "", title.group(1))).strip()
+        if not base:
+            first = next((m.get("content", "") for m in messages
+                          if m.get("role") == "user" and isinstance(m.get("content"), str)
+                          and len(m["content"].split()) >= 3 and not m["content"].startswith("/")), "")
+            base = " ".join(first.split()[:5])
+        safe = re.sub(r"_+", "_", self.safe_session_name(base))[:40].strip("_-") or time.strftime("session_%Y-%m-%d")
+        taken = {n for n, _ in self.session_list(chat_id)}
+        candidate, i = safe, 2
+        while candidate in taken:
+            candidate, i = f"{safe}_{i}", i + 1
+        return candidate
+
     def session_save(self, chat_id: int, name: str = "") -> dict:
         """Snapshot conversation + assets + site. Returns {"name", "assets"} or {"error"}."""
-        import time
-        safe = self.safe_session_name(name) if name else f"session_{int(time.time())}"
-        if not safe:
-            return {"error": "Invalid name. Use letters, numbers, - or _"}
         try:
             messages = json.loads(self._memory_path(chat_id).read_text(encoding="utf-8")).get("messages", [])
         except (OSError, ValueError):
@@ -285,6 +302,12 @@ class CreditToolbox(Toolbox):
             return {"error": "Nothing to save: the conversation is empty."}
         assets = dict(self.get_assets(chat_id))
         site = self.sites.load(chat_id)
+        if name:
+            safe = self.safe_session_name(name)
+            if not safe:
+                return {"error": "Invalid name. Use letters, numbers, - or _"}
+        else:
+            safe = self._auto_session_name(chat_id, messages, site)
         data = {"messages": messages, "assets": assets,
                 "site": {"html": site.html, "url": site.url} if site else {}}
         folder = self._sessions_dir(chat_id)

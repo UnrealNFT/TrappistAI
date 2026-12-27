@@ -200,7 +200,13 @@ class CreditClient:
             if resp.status_code != 200:
                 return url
             content = resp.content
-            ext = ".mp4" if ".mp4" in url else ".mp3" if ".mp3" in url else ".png" if ".png" in url else ".jpg"
+            path = url.split("?")[0].lower()
+            ext = next((e for e in (".mp4", ".webm", ".mp3", ".wav", ".glb", ".gltf", ".png", ".webp", ".jpg", ".jpeg")
+                        if path.endswith(e)), None)
+            if ext is None:
+                ctype = resp.headers.get("content-type", "")
+                ext = (".mp4" if "video" in ctype else ".mp3" if "audio" in ctype else
+                       ".glb" if "gltf" in ctype else ".png" if "png" in ctype else ".jpg")
             return await self._upload_to_backend(content, ext)
         except Exception as exc:
             log.warning("reupload_permanent failed for %s: %s", url, exc)

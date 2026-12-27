@@ -29,6 +29,7 @@ from sqlalchemy import text
 from cspr_listener import listen_payments
 from db import get_db_session, get_user_balance, consume_user_tokens, get_payment_history, process_payment_usd, get_user_credits_usd, get_user_credits_usd_balance, consume_user_credits_usd
 from pricing_usd import CREDIT_PACKS_USD
+import permanent_storage
 from prices import get_cspr_usd_rate
 import wavespeed
 import r2_storage
@@ -2591,32 +2592,14 @@ async def agent_upload_asset(
         asset_bytes = _b64.b64decode(data.image_base64)
         if len(asset_bytes) > 50_000_000:
             raise HTTPException(status_code=400, detail="Asset too big (50 MB maximum)")
-        # Upload to R2 if configured, otherwise use WaveSpeed storage
-        if r2_storage.is_configured():
-            ext = data.ext or ".png"
-            asset_type = "image"
-            if ext in (".mp3", ".wav"):
-                asset_type = "music"
-            elif ext in (".mp4", ".webm"):
-                asset_type = "video"
-            elif ext in (".glb", ".gltf"):
-                asset_type = "3d"
-            # Write to temp file and upload via r2_storage
-            import tempfile, os
-            with tempfile.NamedTemporaryFile(suffix=ext, delete=False) as tmp:
-                tmp.write(asset_bytes)
-                tmp_path = tmp.name
-            try:
-                url = r2_storage.upload_asset(tmp_path, asset_type)
-            finally:
-                os.unlink(tmp_path)
-            return {"success": True, "url": url}
-        else:
-            # Fallback: use WaveSpeed storage (same as upload-image)
+        # R2 first, catbox as a fallback; never a temporary WaveSpeed URL passed off as permanent
+        try:
             url = await asyncio.get_event_loop().run_in_executor(
-                None, background_removal.upload_image, asset_bytes, f"asset{data.ext}"
+                None, permanent_storage.store_permanent, asset_bytes, data.ext
             )
-            return {"success": True, "url": url}
+        except permanent_storage.StorageError as e:
+            raise HTTPException(status_code=502, detail=str(e))
+        return {"success": True, "url": url}
     except HTTPException:
         raise
     except Exception as e:

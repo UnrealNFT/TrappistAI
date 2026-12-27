@@ -125,6 +125,24 @@ def upload_asset(source_url: str, asset_type: str = "image") -> str:
         return source_url
 
 
+def upload_bytes(data: bytes, asset_type: str = "image", ext: str = ".png") -> str | None:
+    """Upload raw bytes to R2. Returns the permanent public URL, or None if R2 is not configured or fails."""
+    if not data or not is_configured():
+        return None
+    try:
+        key = f"{asset_type}/{uuid.uuid4().hex}{ext}"
+        _client().put_object(
+            Bucket=R2_BUCKET,
+            Key=key,
+            Body=data,
+            ContentType=mimetypes.guess_type(key)[0] or "application/octet-stream",
+        )
+        return f"{R2_PUBLIC_URL}/{key}"
+    except Exception as e:
+        print(f"⚠️ R2 upload failed ({e})")
+        return None
+
+
 def delete_asset(asset_url: str) -> bool:
     """
     Best-effort delete of an object from R2 given its public URL.
