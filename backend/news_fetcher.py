@@ -370,10 +370,10 @@ async def store_article_in_db(article: Dict, pool):
             try:
                 from dateutil import parser
                 parsed_date = parser.parse(article["pub_date"])
-                # Make timezone-aware if naive
-                if parsed_date.tzinfo is None:
-                    import datetime
-                    parsed_date = parsed_date.replace(tzinfo=datetime.timezone.utc)
+                # crypto_news.pub_date is TIMESTAMP (naive): store UTC without tzinfo, asyncpg refuses aware values
+                import datetime
+                if parsed_date.tzinfo is not None:
+                    parsed_date = parsed_date.astimezone(datetime.timezone.utc).replace(tzinfo=None)
                 pub_date = parsed_date
             except:
                 pass
