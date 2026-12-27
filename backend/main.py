@@ -188,6 +188,17 @@ def run_usd_migration():
                 print(f"  📐 Widening {tbl}.{col} to NUMERIC(14, 6)...")
                 cur.execute(f"ALTER TABLE {tbl} ALTER COLUMN {col} TYPE NUMERIC(14, 6)")
 
+        # Fold legacy tokens (1 token = $0.01) into credits_usd. Placeholder rows
+        # (telegram:<id>) are skipped: /verify transfers their tokens to the real wallet.
+        cur.execute("""
+            UPDATE users
+            SET credits_usd = COALESCE(credits_usd, 0) + tokens * 0.01,
+                tokens = 0
+            WHERE tokens > 0 AND wallet_address NOT LIKE 'telegram:%'
+        """)
+        if cur.rowcount:
+            print(f"  🔄 Converted legacy tokens to USD credits for {cur.rowcount} user(s)")
+
         # Check and add telegram_user_id to telegram_verification
         cur.execute("""
             SELECT EXISTS (
