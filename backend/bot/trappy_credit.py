@@ -154,7 +154,10 @@ async def run_trappy_credit(user_id: int, prompt: str, bot, chat_id: int, wallet
     toolbox.client.wallet = wallet  # type: ignore[attr-defined]
 
     chat = TelegramChat(bot, chat_id)
-    answer = await agent.handle(prompt, chat_id=chat_id, user_id=user_id, chat=chat)
+    try:
+        answer = await agent.handle(prompt, chat_id=chat_id, user_id=user_id, chat=chat)
+    finally:
+        await chat.clear_status()
     _sync_assets(chat_id)
     return answer
 

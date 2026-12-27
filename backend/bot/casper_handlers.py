@@ -72,16 +72,19 @@ async def on_network_chosen(update: Update, context: ContextTypes.DEFAULT_TYPE):
 # /llm — choose your AI agent (Trappy Free or Trappy)
 # ---------------------------------------------------------------------------
 
+TRAPPY_REPO_URL = os.getenv("TRAPPY_REPO_URL", "https://github.com/UnrealNFT/Trappy")
+TRAPPY_CALL_PRICE = "$0.005"
+
 LLM_AGENTS = {
     "free": {
         "label": "🆓 Trappy Free",
-        "desc": "Free chat with Groq (gpt-oss-120b). Uses your credits. Already available here.",
-        "url": None,  # stays on this bot
+        "desc": "Simple chat with Groq (gpt-oss-120b). Free, no credits used.",
     },
     "trappy": {
         "label": "🤖 Trappy",
-        "desc": "Full agent: images, music, video, 3D, tokens. Pays with CSPR (x402). @GPTInu_Bot",
-        "url": "https://t.me/GPTInu_Bot",
+        "desc": f"Full agent (GLM 5.3 Flash): web search, on-chain data, images, music, video, 3D, "
+                f"websites and Casper tokens. {TRAPPY_CALL_PRICE} per message from your credits; "
+                "tools (image, music…) are billed at their usual price.",
     },
 }
 
@@ -107,12 +110,14 @@ async def cmd_llm(update: Update, context: ContextTypes.DEFAULT_TYPE):
     for key, info in LLM_AGENTS.items():
         label = ("✅ " if key == current else "") + info["label"]
         buttons.append(InlineKeyboardButton(label, callback_data=f"llm:{key}"))
+    lines = [f"{'✅ ' if key == current else ''}<b>{info['label']}</b> — {info['desc']}"
+             for key, info in LLM_AGENTS.items()]
     await update.message.reply_text(
-        "🤖 <b>Choose your AI agent</b>\n\n"
-        "🆓 <b>Trappy Free</b> — Free chat here, uses your credits (Groq)\n"
-        "🤖 <b>Trappy</b> — Full agent @GPTInu_Bot (images, music, video, 3D, tokens) — CSPR/x402",
+        "🤖 <b>Choose your AI agent</b>\n\n" + "\n\n".join(lines)
+        + f"\n\n🛠 Trappy is open source: <a href=\"{TRAPPY_REPO_URL}\">GitHub</a>",
         reply_markup=InlineKeyboardMarkup([buttons]),
         parse_mode=ParseMode.HTML,
+        disable_web_page_preview=True,
     )
 
 
@@ -130,17 +135,18 @@ async def on_llm_chosen(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await query.answer()
     if key == "free":
         await query.edit_message_text(
-            f"✅ Agent: <b>{info['label']}</b>\n\nYou're already here! Just send me a message and I'll reply. "
-            "Free chat powered by Groq. Uses your trappist.land credits.",
+            f"✅ Agent: <b>{info['label']}</b>\n\nJust send me a message. Free chat powered by Groq — "
+            "no credits used. Use /llm to switch to Trappy anytime.",
             parse_mode=ParseMode.HTML,
         )
     elif key == "trappy":
         await query.edit_message_text(
             f"✅ Agent: <b>{info['label']}</b>\n\n"
-            "Trappy is now active! Send me a message and I'll reply with GLM 5.3 Flash. "
-            "Each call costs $0.005 from your trappist.land credits.\n\n"
-            f"👉 For the full agent (images, music, video, 3D, tokens with CSPR/x402), go to "
-            f"<a href=\"{info['url']}\">@GPTInu_Bot</a>",
+            f"Trappy is active! Each message costs {TRAPPY_CALL_PRICE} from your credits "
+            "(refunded automatically if something fails). Ask me to search the web, read the chain, "
+            "make an image, a song, a 3D model, a website or a Casper token.\n\n"
+            "Use /balance to check your credits, /llm to go back to Free.\n"
+            f"🛠 <a href=\"{TRAPPY_REPO_URL}\">Trappy on GitHub</a>",
             parse_mode=ParseMode.HTML,
             disable_web_page_preview=True,
         )

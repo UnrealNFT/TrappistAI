@@ -83,7 +83,7 @@ if __name__ == "__main__":
     print("=" * 60)
     print("   Components:")
     print("   - Telegram Bot (@TrappistAI_bot)")
-    print("   - Trappy Agent (@GPTInu_Bot)")
+    print("   - Trappy Agent (credits mode, inside @TrappistAI_bot)")
     print("   - Crypto News Fetcher (every 5 minutes)")
     print("=" * 60)
     
