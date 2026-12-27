@@ -3353,8 +3353,10 @@ class PartnerImageRequest(BaseModel):
     model: str = "schnell"
     image_url: Optional[str] = None
 
+# An empty key must never match: an unset/blank SKYLAWS_API_KEY disables the partner API
 PARTNER_WALLETS = {
-    os.getenv("SKYLAWS_API_KEY"): os.getenv("SKYLAWS_WALLET"),
+    key: wallet for key, wallet in [(os.getenv("SKYLAWS_API_KEY", "").strip(), os.getenv("SKYLAWS_WALLET", "").strip())]
+    if key and wallet
 }
 
 @app.post("/api/partner/generate/image")
