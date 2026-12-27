@@ -24,7 +24,7 @@ from trappy.config import Settings
 from trappy.memory import Memory
 from trappy.token_flow import TrustedPrograms
 from credit_client import CreditClient
-from credit_toolbox import CreditToolbox, CREDIT_TOOLS
+from credit_toolbox import CreditToolbox, CREDIT_TOOLS, WEBSITE_PRICE_USD
 from telegram_chat import TelegramChat
 
 # System prompt for credits mode — derive from x402 prompt, replacing x402/CSPR mentions
@@ -53,6 +53,11 @@ else:
         "Everything I do is paid from your wallet with x402.",
         "Everything I do is paid with your trappist.land credits.",
     )
+
+SYSTEM_PROMPT = SYSTEM_PROMPT.replace(
+    "(a simple static page, free)",
+    f"(a simple static page, ${WEBSITE_PRICE_USD:g} from the user's credits)",
+)
 
 BACKEND_API = os.getenv("BACKEND_API_URL", os.getenv("TRAPPIST_API", "https://trappistai-backend.onrender.com"))
 

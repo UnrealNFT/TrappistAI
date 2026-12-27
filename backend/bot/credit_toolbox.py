@@ -56,7 +56,22 @@ _SESSION_TOOLS = [
     },
 ]
 
-CREDIT_TOOLS = [t for t in TOOLS if t.get("function", {}).get("name") != "transfer_cspr"] + _SESSION_TOOLS
+# Writing a website costs real LLM output (up to 16k tokens), so unlike x402 mode it is billed in credits.
+WEBSITE_PRICE_USD = float(os.getenv("TRAPPY_WEBSITE_PRICE_USD", "0.02"))
+
+
+def _credit_tool(tool: dict) -> dict:
+    if tool.get("function", {}).get("name") != "write_website":
+        return tool
+    fn = dict(tool["function"])
+    fn["description"] = fn["description"].replace(
+        "It is free but NOT online yet",
+        f"It costs ${WEBSITE_PRICE_USD:g} from the user's credits and is NOT online yet",
+    )
+    return {**tool, "function": fn}
+
+
+CREDIT_TOOLS = [_credit_tool(t) for t in TOOLS if t.get("function", {}).get("name") != "transfer_cspr"] + _SESSION_TOOLS
 
 
 class CreditToolbox(Toolbox):
@@ -85,6 +100,27 @@ class CreditToolbox(Toolbox):
         if name == "list_sessions":
             return await self._list_sessions(args, chat_id, user_id, chat)
         return await super().run(name, args, chat_id=chat_id, user_id=user_id, chat=chat)
+
+    async def _write_website(self, args, chat_id, user_id, chat) -> dict:
+        """Bill WEBSITE_PRICE_USD up front, refund if the page could not be produced."""
+        wallet = self.user_wallet
+        if not wallet:
+            return {"error": "No wallet linked. Go to trappist.land/profile to link your Telegram."}
+        from db import consume_user_credits_usd, add_credits_usd
+        instructions = str(args.get("instructions", ""))
+        if not await consume_user_credits_usd(wallet, WEBSITE_PRICE_USD, "website", instructions[:50]):
+            return {"error": f"Not enough credits: a website costs ${WEBSITE_PRICE_USD:g}. "
+                             "Tell the user to top up at trappist.land."}
+        try:
+            result = await super()._write_website(args, chat_id, user_id, chat)
+        except Exception:
+            await add_credits_usd(wallet, WEBSITE_PRICE_USD)
+            raise
+        if "error" in result:
+            await add_credits_usd(wallet, WEBSITE_PRICE_USD)
+        else:
+            result["paid_usd"] = WEBSITE_PRICE_USD
+        return result
 
     async def _wallet_info(self, args, chat_id, user_id, chat) -> dict:
         """Read the user's wallet balance via cspr.cloud (no private key needed)."""
