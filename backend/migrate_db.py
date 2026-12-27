@@ -67,7 +67,7 @@ def migrate_database():
             print("📊 Adding USD credits columns to users table...")
             cur.execute("""
                 ALTER TABLE users 
-                ADD COLUMN credits_usd NUMERIC(10, 2) DEFAULT 0
+                ADD COLUMN credits_usd NUMERIC(14, 6) DEFAULT 0
             """)
             cur.execute("""
                 CREATE INDEX IF NOT EXISTS idx_users_credits ON users(credits_usd)
@@ -89,11 +89,11 @@ def migrate_database():
             print("📊 Adding USD columns to payments table...")
             cur.execute("""
                 ALTER TABLE payments 
-                ADD COLUMN amount_usd NUMERIC(10, 2) DEFAULT NULL
+                ADD COLUMN amount_usd NUMERIC(14, 6) DEFAULT NULL
             """)
             cur.execute("""
                 ALTER TABLE payments 
-                ADD COLUMN credits_purchased NUMERIC(10, 2) DEFAULT NULL
+                ADD COLUMN credits_purchased NUMERIC(14, 6) DEFAULT NULL
             """)
             print("✅ Added USD columns to payments table")
         else:
@@ -112,7 +112,7 @@ def migrate_database():
             print("📊 Adding cost_usd column to generations table...")
             cur.execute("""
                 ALTER TABLE generations 
-                ADD COLUMN cost_usd NUMERIC(10, 2) DEFAULT NULL
+                ADD COLUMN cost_usd NUMERIC(14, 6) DEFAULT NULL
             """)
             print("✅ Added cost_usd to generations table")
         else:

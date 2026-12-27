@@ -6,6 +6,7 @@ Uses psycopg v3 directly (no SQLAlchemy) for Python 3.14 compatibility
 import os
 import psycopg
 from contextlib import contextmanager
+from decimal import Decimal, ROUND_CEILING
 
 DATABASE_URL = os.getenv("DATABASE_URL")
 
@@ -359,42 +360,33 @@ def consume_credits_usd_by_wallet(wallet_address: str, amount_usd: float, admin_
                     return {"success": False, "message": "Wallet not found", "credits_usd_remaining": 0.0,
                             "tokens_remaining": 0, "cost_breakdown": {"usd_consumed": 0.0, "tokens_consumed": 0}}
 
-                credits_usd, tokens = float(result[0]), int(result[1])
-                usd_consumed, tokens_consumed = 0.0, 0
+                credits_usd, tokens = Decimal(str(result[0] or 0)), int(result[1] or 0)
+                cost = Decimal(str(amount_usd))
+                token_usd = Decimal("0.01")
 
-                # Total available = credits_usd + tokens converted to USD
-                tokens_as_usd = tokens * 0.01
-                total_available = credits_usd + tokens_as_usd
-
-                if total_available < amount_usd:
+                if credits_usd + Decimal(tokens) * token_usd < cost:
                     conn.commit()
                     return {"success": False, "message": "Insufficient balance",
                             "credits_usd_remaining": float(credits_usd), "tokens_remaining": int(tokens),
                             "cost_breakdown": {"usd_consumed": 0.0, "tokens_consumed": 0}}
 
-                if credits_usd >= amount_usd:
-                    cur.execute("UPDATE users SET credits_usd = credits_usd - %s WHERE wallet_address = %s",
-                                (amount_usd, wallet))
-                    usd_consumed = amount_usd
-                else:
-                    # Use all credits_usd first, then fall back to tokens
-                    if credits_usd > 0:
-                        cur.execute("UPDATE users SET credits_usd = 0 WHERE wallet_address = %s", (wallet,))
-                        usd_consumed = credits_usd
-                    remaining = amount_usd - usd_consumed
-                    # Convert remaining USD to tokens (round up so we don't undercharge)
-                    tokens_needed = int(round(remaining / 0.01))
-                    if tokens_needed < 1:
-                        tokens_needed = 1  # minimum 1 token for fractional USD
-                    if tokens >= tokens_needed:
-                        cur.execute("UPDATE users SET tokens = tokens - %s WHERE wallet_address = %s",
-                                    (tokens_needed, wallet))
-                        tokens_consumed = tokens_needed
-                    else:
-                        conn.commit()
-                        return {"success": False, "message": "Insufficient balance",
-                                "credits_usd_remaining": float(credits_usd), "tokens_remaining": int(tokens),
-                                "cost_breakdown": {"usd_consumed": 0.0, "tokens_consumed": 0}}
+                credits_to_use = min(cost, credits_usd)
+                remaining = cost - credits_to_use
+                tokens_consumed = 0
+                refund = Decimal(0)
+                if remaining > 0:
+                    # Tokens are integers: round up, then give the excess back as credits
+                    tokens_consumed = int((remaining / token_usd).to_integral_value(rounding=ROUND_CEILING))
+                    refund = Decimal(tokens_consumed) * token_usd - remaining
+
+                net_credits = credits_to_use - refund
+                if net_credits != 0:
+                    cur.execute("UPDATE users SET credits_usd = COALESCE(credits_usd, 0) - %s WHERE wallet_address = %s",
+                                (net_credits, wallet))
+                if tokens_consumed > 0:
+                    cur.execute("UPDATE users SET tokens = tokens - %s WHERE wallet_address = %s",
+                                (tokens_consumed, wallet))
+                usd_consumed = float(credits_to_use)
 
                 conn.commit()
                 cur.execute("SELECT COALESCE(credits_usd, 0.0), COALESCE(tokens, 0) FROM users WHERE wallet_address = %s", (wallet,))
@@ -519,51 +511,42 @@ def consume_credits_usd_pg(telegram_user_id: int, amount_usd: float, admin_usern
                         "cost_breakdown": {"usd_consumed": 0.0, "tokens_consumed": 0}
                     }
                 
-                credits_usd, tokens = float(result[0]), int(result[1])
-                usd_consumed = 0.0
+                credits_usd, tokens = Decimal(str(result[0] or 0)), int(result[1] or 0)
+                cost = Decimal(str(amount_usd))
+                tokens_as_usd = Decimal(tokens) * Decimal("0.01")
+
+                if credits_usd + tokens_as_usd < cost:
+                    conn.commit()
+                    return {
+                        "success": False,
+                        "message": f"Insufficient balance: need ${amount_usd:.3f}, have ${float(credits_usd + tokens_as_usd):.3f}",
+                        "credits_usd_remaining": float(credits_usd),
+                        "tokens_remaining": int(tokens),
+                        "cost_breakdown": {"usd_consumed": 0.0, "tokens_consumed": 0}
+                    }
+
+                credits_to_use = min(cost, credits_usd)
+                remaining = cost - credits_to_use
                 tokens_consumed = 0
-                
-                # Priority 1: Deduct from credits_usd
-                if credits_usd >= amount_usd:
+                refund = Decimal(0)
+                if remaining > 0:
+                    # Tokens are integers: round up, then give the excess back as credits
+                    tokens_consumed = int((remaining / Decimal("0.01")).to_integral_value(rounding=ROUND_CEILING))
+                    refund = Decimal(tokens_consumed) * Decimal("0.01") - remaining
+
+                net_credits = credits_to_use - refund
+                if net_credits != 0:
                     cur.execute(
-                        "UPDATE users SET credits_usd = credits_usd - %s WHERE wallet_address = %s",
-                        (amount_usd, wallet_address)
+                        "UPDATE users SET credits_usd = COALESCE(credits_usd, 0) - %s WHERE wallet_address = %s",
+                        (net_credits, wallet_address)
                     )
-                    usd_consumed = amount_usd
-                    remaining_cost = 0.0
-                else:
-                    # Deduct all USD credits
-                    if credits_usd > 0:
-                        cur.execute(
-                            "UPDATE users SET credits_usd = 0 WHERE wallet_address = %s",
-                            (wallet_address,)
-                        )
-                        usd_consumed = credits_usd
-                    
-                    # Priority 2: Fall back to tokens (1 token = $0.01)
-                    remaining_cost = amount_usd - usd_consumed
-                    tokens_needed = int(round(remaining_cost / 0.01))
-                    if tokens_needed < 1:
-                        tokens_needed = 1  # minimum 1 token for fractional USD
-                    
-                    if tokens >= tokens_needed:
-                        cur.execute(
-                            "UPDATE users SET tokens = tokens - %s WHERE wallet_address = %s",
-                            (tokens_needed, wallet_address)
-                        )
-                        tokens_consumed = tokens_needed
-                        remaining_cost = 0.0
-                    else:
-                        # Insufficient balance
-                        conn.commit()
-                        return {
-                            "success": False,
-                            "message": f"Insufficient balance: need ${amount_usd:.3f}, have ${(credits_usd + tokens*0.01):.3f}",
-                            "credits_usd_remaining": float(credits_usd),
-                            "tokens_remaining": int(tokens),
-                            "cost_breakdown": {"usd_consumed": 0.0, "tokens_consumed": 0}
-                        }
-                
+                if tokens_consumed > 0:
+                    cur.execute(
+                        "UPDATE users SET tokens = tokens - %s WHERE wallet_address = %s",
+                        (tokens_consumed, wallet_address)
+                    )
+                usd_consumed = float(credits_to_use)
+
                 conn.commit()
                 
                 # Get updated balance

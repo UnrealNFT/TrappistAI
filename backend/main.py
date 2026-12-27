@@ -122,7 +122,7 @@ def run_usd_migration():
         
         if not credits_exists:
             print("  📊 Adding credits_usd to users...")
-            cur.execute("ALTER TABLE users ADD COLUMN credits_usd NUMERIC(10, 2) DEFAULT 0")
+            cur.execute("ALTER TABLE users ADD COLUMN credits_usd NUMERIC(14, 6) DEFAULT 0")
             cur.execute("CREATE INDEX IF NOT EXISTS idx_users_credits ON users(credits_usd)")
             print("  ✅ Added credits_usd to users")
         else:
@@ -139,7 +139,7 @@ def run_usd_migration():
         
         if not amount_usd_exists:
             print("  📊 Adding amount_usd to payments...")
-            cur.execute("ALTER TABLE payments ADD COLUMN amount_usd NUMERIC(10, 2) DEFAULT NULL")
+            cur.execute("ALTER TABLE payments ADD COLUMN amount_usd NUMERIC(14, 6) DEFAULT NULL")
             print("  ✅ Added amount_usd to payments")
         else:
             print("  ✅ amount_usd already exists in payments")
@@ -155,7 +155,7 @@ def run_usd_migration():
         
         if not credits_purchased_exists:
             print("  📊 Adding credits_purchased to payments...")
-            cur.execute("ALTER TABLE payments ADD COLUMN credits_purchased NUMERIC(10, 2) DEFAULT NULL")
+            cur.execute("ALTER TABLE payments ADD COLUMN credits_purchased NUMERIC(14, 6) DEFAULT NULL")
             print("  ✅ Added credits_purchased to payments")
         else:
             print("  ✅ credits_purchased already exists in payments")
@@ -171,11 +171,23 @@ def run_usd_migration():
         
         if not cost_usd_exists:
             print("  📊 Adding cost_usd to generations...")
-            cur.execute("ALTER TABLE generations ADD COLUMN cost_usd NUMERIC(10, 2) DEFAULT NULL")
+            cur.execute("ALTER TABLE generations ADD COLUMN cost_usd NUMERIC(14, 6) DEFAULT NULL")
             print("  ✅ Added cost_usd to generations")
         else:
             print("  ✅ cost_usd already exists in generations")
         
+        # Widen existing USD columns: NUMERIC(10,2) rounds away sub-cent debits ($0.005)
+        for tbl, col in (("users", "credits_usd"), ("payments", "amount_usd"),
+                         ("payments", "credits_purchased"), ("generations", "cost_usd")):
+            cur.execute("""
+                SELECT numeric_scale FROM information_schema.columns
+                WHERE table_name = %s AND column_name = %s
+            """, (tbl, col))
+            row = cur.fetchone()
+            if row and row[0] is not None and row[0] < 6:
+                print(f"  📐 Widening {tbl}.{col} to NUMERIC(14, 6)...")
+                cur.execute(f"ALTER TABLE {tbl} ALTER COLUMN {col} TYPE NUMERIC(14, 6)")
+
         # Check and add telegram_user_id to telegram_verification
         cur.execute("""
             SELECT EXISTS (
@@ -558,7 +570,7 @@ async def get_balance(request: Request, wallet_address: str):
         wallet_normalized = wallet_address.lower().strip()
         print(f"💰 Balance request for: {wallet_normalized[:20]}...")
         credits_data = await get_user_credits_usd(wallet_normalized)
-        print(f"💰 Balance returned: ${credits_data['total_usd']:.2f} USD ({credits_data['credits_usd']:.2f} USD + {credits_data['tokens']} tokens fallback)")
+        print(f"💰 Balance returned: ${credits_data['total_usd']:.3f} USD ({credits_data['credits_usd']:.3f} USD + {credits_data['tokens']} tokens fallback)")
         return {
             "success": True,
             "credits_usd": credits_data["credits_usd"],

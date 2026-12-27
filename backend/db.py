@@ -3,6 +3,7 @@ Database operations for TrappistAI
 Uses SQLAlchemy with SQLite for testing
 """
 import os
+from decimal import Decimal, ROUND_CEILING
 from sqlalchemy import create_engine, text
 from sqlalchemy.pool import StaticPool
 from dotenv import load_dotenv
@@ -11,6 +12,8 @@ import asyncpg
 load_dotenv()
 
 DATABASE_URL = os.getenv("DATABASE_URL", "sqlite:///./trappistai.db")
+
+TOKEN_USD = Decimal("0.01")  # 1 legacy token = $0.01
 
 # Create engine
 if DATABASE_URL.startswith("sqlite"):
@@ -163,42 +166,44 @@ async def consume_user_credits_usd(wallet_address: str, amount_usd: float, gen_t
                 trans.rollback()
                 return False
 
-            credits_usd = float(row[0]) if row[0] else 0.0
+            credits_usd = Decimal(str(row[0] or 0))
             tokens = int(row[1]) if row[1] else 0
-            tokens_as_usd = tokens * 0.01
-            total_available = credits_usd + tokens_as_usd
+            cost = Decimal(str(amount_usd))
+            tokens_as_usd = Decimal(tokens) * TOKEN_USD
 
-            if total_available < amount_usd:
+            if credits_usd + tokens_as_usd < cost:
                 trans.rollback()
                 return False
 
-            # Deduct from credits_usd first
-            credits_to_use = min(amount_usd, credits_usd)
-            remaining = amount_usd - credits_to_use
-
-            if credits_to_use > 0:
-                conn.execute(
-                    text("UPDATE users SET credits_usd = credits_usd - :amount, "
-                         "updated_at = CURRENT_TIMESTAMP WHERE wallet_address = :wallet"),
-                    {"amount": credits_to_use, "wallet": wallet_normalized}
-                )
-
-            # Fall back to tokens if needed
+            credits_to_use = min(cost, credits_usd)
+            remaining = cost - credits_to_use
+            tokens_used = 0
+            refund = Decimal(0)
             if remaining > 0:
-                tokens_needed = int(round(remaining / 0.01))
-                if tokens_needed > 0:
-                    conn.execute(
-                        text("UPDATE users SET tokens = tokens - :tokens, "
-                             "updated_at = CURRENT_TIMESTAMP WHERE wallet_address = :wallet"),
-                        {"tokens": tokens_needed, "wallet": wallet_normalized}
-                    )
+                # Tokens are integers: round up, then give the excess back as credits
+                tokens_used = int((remaining / TOKEN_USD).to_integral_value(rounding=ROUND_CEILING))
+                refund = Decimal(tokens_used) * TOKEN_USD - remaining
+
+            net_credits = credits_to_use - refund
+            if net_credits != 0:
+                conn.execute(
+                    text("UPDATE users SET credits_usd = COALESCE(credits_usd, 0) - :amount, "
+                         "updated_at = CURRENT_TIMESTAMP WHERE wallet_address = :wallet"),
+                    {"amount": net_credits, "wallet": wallet_normalized}
+                )
+            if tokens_used > 0:
+                conn.execute(
+                    text("UPDATE users SET tokens = tokens - :tokens, "
+                         "updated_at = CURRENT_TIMESTAMP WHERE wallet_address = :wallet"),
+                    {"tokens": tokens_used, "wallet": wallet_normalized}
+                )
 
             # Log generation
             conn.execute(
                 text("INSERT INTO generations (wallet_address, type, prompt, tokens_spent) "
                      "VALUES (:wallet, :type, :prompt, :tokens)"),
                 {"wallet": wallet_normalized, "type": gen_type,
-                 "prompt": prompt[:500], "tokens": int(round(amount_usd / 0.01))}
+                 "prompt": prompt[:500], "tokens": tokens_used}
             )
 
             trans.commit()
@@ -583,33 +588,35 @@ async def consume_credits_usd(wallet_address: str, cost_usd: float, gen_type: st
                 trans.rollback()
                 return False
             
-            credits_usd = float(row[0])
-            tokens = int(row[1])
-            tokens_as_usd = tokens * 0.01
-            total_available = credits_usd + tokens_as_usd
-            
-            # Check if sufficient
-            if total_available < cost_usd:
+            credits_usd = Decimal(str(row[0] or 0))
+            tokens = int(row[1] or 0)
+            cost = Decimal(str(cost_usd))
+
+            if credits_usd + Decimal(tokens) * TOKEN_USD < cost:
                 trans.rollback()
                 return False
-            
-            # Deduct from credits_usd first, then from tokens
-            credits_to_use = min(cost_usd, credits_usd)
-            remaining_cost = cost_usd - credits_to_use
-            tokens_to_use = int(remaining_cost / 0.01) if remaining_cost > 0 else 0
-            
-            # Update credits_usd
-            conn.execute(
-                text("""
-                    UPDATE users 
-                    SET credits_usd = credits_usd - :amount,
-                        updated_at = CURRENT_TIMESTAMP
-                    WHERE wallet_address = :wallet
-                """),
-                {"amount": credits_to_use, "wallet": wallet_normalized}
-            )
-            
-            # Update tokens (if needed)
+
+            credits_to_use = min(cost, credits_usd)
+            remaining_cost = cost - credits_to_use
+            tokens_to_use = 0
+            refund = Decimal(0)
+            if remaining_cost > 0:
+                # Tokens are integers: round up, then give the excess back as credits
+                tokens_to_use = int((remaining_cost / TOKEN_USD).to_integral_value(rounding=ROUND_CEILING))
+                refund = Decimal(tokens_to_use) * TOKEN_USD - remaining_cost
+
+            net_credits = credits_to_use - refund
+            if net_credits != 0:
+                conn.execute(
+                    text("""
+                        UPDATE users 
+                        SET credits_usd = credits_usd - :amount,
+                            updated_at = CURRENT_TIMESTAMP
+                        WHERE wallet_address = :wallet
+                    """),
+                    {"amount": net_credits, "wallet": wallet_normalized}
+                )
+
             if tokens_to_use > 0:
                 conn.execute(
                     text("""
@@ -620,7 +627,7 @@ async def consume_credits_usd(wallet_address: str, cost_usd: float, gen_type: st
                     """),
                     {"tokens": tokens_to_use, "wallet": wallet_normalized}
                 )
-            
+
             # Log generation
             conn.execute(
                 text("""
