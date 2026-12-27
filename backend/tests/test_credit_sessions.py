@@ -61,23 +61,29 @@ def test_empty_conversation_is_not_saved_and_delete_works(tmp_path):
     assert tb.session_delete(1, "a") and tb.session_list(1) == []
 
 
-def test_website_writer_runs_without_reasoning_but_the_agent_does_not(monkeypatch):
+def test_website_writer_hints_low_reasoning_and_falls_back_when_refused(monkeypatch):
     import asyncio
+    import credit_toolbox
     from credit_toolbox import CreditLLM
-    from trappy.brain import LLM
+    from trappy.brain import LLM, LLMError
 
     seen = []
 
     async def fake_chat(self, messages, tools, max_tokens=3000, extra=None):
         seen.append((messages, extra))
+        if extra:
+            raise LLMError('The LLM answered HTTP 400: Reasoning is mandatory')
         return {"content": "ok"}
 
     monkeypatch.setattr(LLM, "chat", fake_chat)
+    monkeypatch.setattr(CreditLLM, "_reasoning_hint_refused", False)
     llm = CreditLLM(SimpleNamespace(llm_model="m"), http=object())
     original = [{"role": "system", "content": "writer"}, {"role": "user", "content": "site"}]
-    asyncio.run(llm.chat(original, tools=[], max_tokens=16000))
+    assert asyncio.run(llm.chat(original, tools=[], max_tokens=16000)) == {"content": "ok"}
+    assert [e for _, e in seen] == [{"reasoning": {"effort": "low"}}, None]
+    assert "compact" in seen[1][0][0]["content"] and original[0]["content"] == "writer"
+
+    seen.clear()  # once refused, no more wasted attempts; the agent (with tools) is never touched
+    asyncio.run(llm.chat(original, tools=[]))
     asyncio.run(llm.chat(original, tools=[{"type": "function"}]))
-    writer, agent = seen
-    assert writer[1] == {"reasoning": {"enabled": False}} and "compact" in writer[0][0]["content"]
-    assert agent[1] is None and agent[0][0]["content"] == "writer"
-    assert original[0]["content"] == "writer"
+    assert [e for _, e in seen] == [None, None]

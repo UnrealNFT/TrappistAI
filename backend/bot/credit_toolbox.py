@@ -17,7 +17,7 @@ from pathlib import Path
 import httpx
 
 from trappy import casper, token_flow
-from trappy.brain import LLM
+from trappy.brain import LLM, LLMError
 from trappy.tools import Toolbox, TOOLS, _cspr
 
 log = logging.getLogger(__name__)
@@ -80,15 +80,26 @@ WRITER_COMPACT_RULE = (
 
 
 class CreditLLM(LLM):
-    """Credits mode: the website writer (a call without tools) runs without reasoning tokens and is told to stay
-    compact. Reasoning ate the 16k output budget, truncating pages and costing ~$0.006 per attempt."""
+    """Credits mode: the website writer (a call without tools) asks for low reasoning effort and a compact page.
+    Reasoning ate the 16k output budget, truncating pages and costing ~$0.006 per attempt. The model cannot run
+    without reasoning (HTTP 400), so if the provider refuses the hint we fall back to a plain call."""
+
+    _reasoning_hint_refused = False
 
     async def chat(self, messages: list, tools: list, max_tokens: int = 3000, extra: dict | None = None) -> dict:
-        if not tools:
-            messages = [dict(m) for m in messages]
-            if messages and messages[0].get("role") == "system":
-                messages[0]["content"] = messages[0]["content"] + WRITER_COMPACT_RULE
-            extra = {"reasoning": {"enabled": False}, **(extra or {})}
+        if tools:
+            return await super().chat(messages, tools, max_tokens, extra)
+        messages = [dict(m) for m in messages]
+        if messages and messages[0].get("role") == "system":
+            messages[0]["content"] = messages[0]["content"] + WRITER_COMPACT_RULE
+        if not CreditLLM._reasoning_hint_refused:
+            try:
+                return await super().chat(messages, tools, max_tokens, {"reasoning": {"effort": "low"}, **(extra or {})})
+            except LLMError as exc:
+                if "HTTP 400" not in str(exc):
+                    raise
+                CreditLLM._reasoning_hint_refused = True
+                log.warning("provider refused the reasoning hint, using plain calls: %s", exc)
         return await super().chat(messages, tools, max_tokens, extra)
 
 
