@@ -4125,6 +4125,12 @@ def main():
                        "Set TRAPPY_CREDIT_DATA_DIR to the persistent disk.", data_dir)
     else:
         logger.info("Trappy data dir: %s (persistent)", data_dir)
+    try:
+        import threading
+        from obscura_setup import ensure_obscura
+        threading.Thread(target=ensure_obscura, args=(data_dir,), daemon=True, name="obscura-setup").start()
+    except Exception as exc:
+        logger.warning("Obscura setup skipped: %s", exc)
     app.run_polling(allowed_updates=Update.ALL_TYPES)
 
 
