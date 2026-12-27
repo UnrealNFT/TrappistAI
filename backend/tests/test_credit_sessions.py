@@ -59,3 +59,25 @@ def test_empty_conversation_is_not_saved_and_delete_works(tmp_path):
     tb.session_save(1, "a")
     assert [n for n, _ in tb.session_list(1)] == ["a"]
     assert tb.session_delete(1, "a") and tb.session_list(1) == []
+
+
+def test_website_writer_runs_without_reasoning_but_the_agent_does_not(monkeypatch):
+    import asyncio
+    from credit_toolbox import CreditLLM
+    from trappy.brain import LLM
+
+    seen = []
+
+    async def fake_chat(self, messages, tools, max_tokens=3000, extra=None):
+        seen.append((messages, extra))
+        return {"content": "ok"}
+
+    monkeypatch.setattr(LLM, "chat", fake_chat)
+    llm = CreditLLM(SimpleNamespace(llm_model="m"), http=object())
+    original = [{"role": "system", "content": "writer"}, {"role": "user", "content": "site"}]
+    asyncio.run(llm.chat(original, tools=[], max_tokens=16000))
+    asyncio.run(llm.chat(original, tools=[{"type": "function"}]))
+    writer, agent = seen
+    assert writer[1] == {"reasoning": {"enabled": False}} and "compact" in writer[0][0]["content"]
+    assert agent[1] is None and agent[0][0]["content"] == "writer"
+    assert original[0]["content"] == "writer"

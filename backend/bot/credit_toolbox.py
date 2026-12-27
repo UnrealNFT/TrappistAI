@@ -17,6 +17,7 @@ from pathlib import Path
 import httpx
 
 from trappy import casper, token_flow
+from trappy.brain import LLM
 from trappy.tools import Toolbox, TOOLS, _cspr
 
 log = logging.getLogger(__name__)
@@ -70,6 +71,25 @@ def _credit_tool(tool: dict) -> dict:
         f"It costs ${WEBSITE_PRICE_USD:g} from the user's credits and is NOT online yet",
     )
     return {**tool, "function": fn}
+
+
+WRITER_COMPACT_RULE = (
+    "\n- Keep the page compact: one efficient stylesheet (well under 250 lines), short sections, no repetition. "
+    "The whole document must stay under about 6000 tokens."
+)
+
+
+class CreditLLM(LLM):
+    """Credits mode: the website writer (a call without tools) runs without reasoning tokens and is told to stay
+    compact. Reasoning ate the 16k output budget, truncating pages and costing ~$0.006 per attempt."""
+
+    async def chat(self, messages: list, tools: list, max_tokens: int = 3000, extra: dict | None = None) -> dict:
+        if not tools:
+            messages = [dict(m) for m in messages]
+            if messages and messages[0].get("role") == "system":
+                messages[0]["content"] = messages[0]["content"] + WRITER_COMPACT_RULE
+            extra = {"reasoning": {"enabled": False}, **(extra or {})}
+        return await super().chat(messages, tools, max_tokens, extra)
 
 
 CREDIT_TOOLS = [_credit_tool(t) for t in TOOLS if t.get("function", {}).get("name") != "transfer_cspr"] + _SESSION_TOOLS

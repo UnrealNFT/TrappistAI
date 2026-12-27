@@ -24,7 +24,7 @@ from trappy.config import Settings
 from trappy.memory import Memory
 from trappy.token_flow import TrustedPrograms
 from credit_client import CreditClient
-from credit_toolbox import CreditToolbox, CREDIT_TOOLS, WEBSITE_PRICE_USD
+from credit_toolbox import CreditToolbox, CreditLLM, CREDIT_TOOLS, WEBSITE_PRICE_USD
 from telegram_chat import TelegramChat
 
 # System prompt for credits mode — derive from x402 prompt, replacing x402/CSPR mentions
@@ -132,7 +132,7 @@ def _ensure_runtime(chat_id: int, wallet: str = ""):
         http = _get_http()
         client = CreditClient(BACKEND_API, wallet, http)
         trust = TrustedPrograms(settings.data_dir / "trusted_programs.json")
-        llm = LLM(settings, http)
+        llm = CreditLLM(settings, http)
         _toolboxes[chat_id] = CreditToolbox(
             settings, client, trust, _network_of, llm=llm,
             network_setter=_set_network, user_wallet=wallet,

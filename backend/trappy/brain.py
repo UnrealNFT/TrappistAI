@@ -24,7 +24,7 @@ class LLM:
         self.settings = settings
         self.http = http or httpx.AsyncClient(timeout=120)
 
-    async def chat(self, messages: list, tools: list, max_tokens: int = 3000) -> dict:
+    async def chat(self, messages: list, tools: list, max_tokens: int = 3000, extra: dict | None = None) -> dict:
         """One completion via OpenRouter. Returns the assistant message: ``content`` and, when the model calls
         tools, ``tool_calls`` (each with an id, a function name and JSON arguments)."""
         payload = {
@@ -34,6 +34,8 @@ class LLM:
         }
         if tools:
             payload["tools"] = tools
+        if extra:
+            payload.update(extra)
         headers = {
             "Authorization": f"Bearer {self.settings.llm_api_key}",
             "Content-Type": "application/json",
