@@ -4119,6 +4119,12 @@ def main():
     _start_news_fetcher_daemon()
 
     logger.info("TrappistAI Bot started")
+    data_dir = os.getenv("TRAPPY_CREDIT_DATA_DIR", "/tmp/trappy_credit")
+    if data_dir.startswith("/tmp"):
+        logger.warning("Trappy data dir is %s: sessions and sites are lost at every deploy. "
+                       "Set TRAPPY_CREDIT_DATA_DIR to the persistent disk.", data_dir)
+    else:
+        logger.info("Trappy data dir: %s (persistent)", data_dir)
     app.run_polling(allowed_updates=Update.ALL_TYPES)
 
 
