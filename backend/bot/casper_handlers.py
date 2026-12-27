@@ -4,6 +4,7 @@ Same guided flow as the APPBOT bot: NAME -> SYMBOL -> DESCRIPTION -> LINK -> LOG
 then the token is signed and created in the mini app.
 """
 
+import asyncio
 import json
 import logging
 import os
@@ -20,6 +21,11 @@ from casper_token import (
     MIN_NAME, MIN_SYMBOL, MAX_SYMBOL, MIN_DESCRIPTION, MAX_DESCRIPTION,
     GRADUATION_THRESHOLD_CSPR, MIN_INITIAL_BUY_CSPR,
 )
+
+try:
+    from shared_db import get_llm_pref_pg, set_llm_pref_pg
+except Exception:  # DB layer unavailable: the choice stays in memory only
+    get_llm_pref_pg = set_llm_pref_pg = None
 
 logger = logging.getLogger(__name__)
 
@@ -80,9 +86,23 @@ LLM_AGENTS = {
 }
 
 
+async def get_llm_agent(update: Update, context: ContextTypes.DEFAULT_TYPE) -> str:
+    """The user's /llm choice. Cached in user_data, restored from the database after a bot restart."""
+    current = context.user_data.get("llm_agent")
+    if current is None:
+        current = "free"
+        if get_llm_pref_pg is not None and update.effective_user:
+            saved = await asyncio.get_running_loop().run_in_executor(
+                None, get_llm_pref_pg, update.effective_user.id)
+            if saved in LLM_AGENTS:
+                current = saved
+        context.user_data["llm_agent"] = current
+    return current
+
+
 async def cmd_llm(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Show a menu to choose between Trappy Free and Trappy."""
-    current = context.user_data.get("llm_agent", "free")
+    current = await get_llm_agent(update, context)
     buttons = []
     for key, info in LLM_AGENTS.items():
         label = ("✅ " if key == current else "") + info["label"]
@@ -105,6 +125,8 @@ async def on_llm_chosen(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
     info = LLM_AGENTS[key]
     context.user_data["llm_agent"] = key
+    if set_llm_pref_pg is not None:
+        await asyncio.get_running_loop().run_in_executor(None, set_llm_pref_pg, query.from_user.id, key)
     await query.answer()
     if key == "free":
         await query.edit_message_text(

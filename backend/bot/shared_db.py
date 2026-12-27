@@ -578,6 +578,41 @@ def consume_credits_usd_pg(telegram_user_id: int, amount_usd: float, admin_usern
         }
 
 
+def get_llm_pref_pg(telegram_user_id: int) -> str | None:
+    """Return the persisted /llm choice ('free' or 'trappy') for a Telegram user, if any."""
+    if not DATABASE_URL:
+        return None
+    try:
+        with get_pg_connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute("CREATE TABLE IF NOT EXISTS bot_prefs ("
+                            "telegram_user_id BIGINT PRIMARY KEY, llm_agent TEXT NOT NULL)")
+                cur.execute("SELECT llm_agent FROM bot_prefs WHERE telegram_user_id = %s", (telegram_user_id,))
+                row = cur.fetchone()
+                conn.commit()
+                return row[0] if row else None
+    except Exception as e:
+        print(f"⚠️ Failed to read LLM preference: {e}")
+        return None
+
+
+def set_llm_pref_pg(telegram_user_id: int, llm_agent: str) -> None:
+    """Persist the /llm choice so it survives bot restarts."""
+    if not DATABASE_URL:
+        return
+    try:
+        with get_pg_connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute("CREATE TABLE IF NOT EXISTS bot_prefs ("
+                            "telegram_user_id BIGINT PRIMARY KEY, llm_agent TEXT NOT NULL)")
+                cur.execute("INSERT INTO bot_prefs (telegram_user_id, llm_agent) VALUES (%s, %s) "
+                            "ON CONFLICT (telegram_user_id) DO UPDATE SET llm_agent = EXCLUDED.llm_agent",
+                            (telegram_user_id, llm_agent))
+                conn.commit()
+    except Exception as e:
+        print(f"⚠️ Failed to save LLM preference: {e}")
+
+
 def add_credits_usd_pg(telegram_user_id: int, amount_usd: float) -> float:
     """
     Add USD credits to user balance. Returns new balance in USD.

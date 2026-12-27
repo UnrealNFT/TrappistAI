@@ -55,12 +55,15 @@ try:
     from casper_handlers import (
         cmd_createtoken, cmd_network, on_network_chosen, on_token_name, on_token_symbol,
         on_token_description, on_token_link, on_token_logo, on_token_buy, on_token_cancel,
-        cmd_llm, on_llm_chosen,
+        cmd_llm, on_llm_chosen, get_llm_agent,
     )
     CASPER_AVAILABLE = True
 except ImportError as e:
     print(f"⚠️ Casper token feature not available: {e}")
     CASPER_AVAILABLE = False
+
+    async def get_llm_agent(update, context):
+        return context.user_data.get("llm_agent", "free")
 
 # Background removal (/removebackground). background_removal.py lives in backend/, one level above this file.
 sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
@@ -101,13 +104,21 @@ try:
     import sys
     sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
     from news_search import search_news_fulltext, get_recent_news, format_news_for_chat, get_news_summary_for_ai
-    from db import get_db_pool, get_user_credits_usd_balance, consume_user_credits_usd
+    from db import get_db_pool
     NEWS_AVAILABLE = True
 except ImportError as e:
     print(f"⚠️ News search not available: {e}")
     NEWS_AVAILABLE = False
+
+# Credit helpers are imported on their own: Trappy (paid) must never run unbilled
+# just because the news stack failed to import.
+try:
+    from db import get_user_credits_usd_balance, consume_user_credits_usd, add_credits_usd
+except ImportError as e:
+    print(f"⚠️ USD credit helpers not available: {e}")
     get_user_credits_usd_balance = None
     consume_user_credits_usd = None
+    add_credits_usd = None
 
 # Live on-demand RSS headlines (fallback when the news DB is empty).
 # Uses the lightweight live_news module (feedparser only) so it works even if
@@ -2673,8 +2684,18 @@ async def on_free_message(update: Update, context) -> None:
         return
 
     # If Trappy mode is active, don't show "💬 Thinking…" — Trappy shows its own status
-    if context.user_data.get("llm_agent") == "trappy" and run_trappy_credit is not None:
-        msg = None  # Trappy Credit will send its own status messages
+    use_trappy = run_trappy_credit is not None and await get_llm_agent(update, context) == "trappy"
+    if use_trappy:
+        # Trappy sends its own status messages and does not need the news/price context below
+        try:
+            answer = await _run_trappy_billed(update, context, uid, prompt)
+        except Exception as e:
+            logger.exception("Trappy handler error")
+            await update.message.reply_text(f"❌ Error: {str(e)[:200]}")
+            return
+        if answer:
+            await update.message.reply_text(f"🤖 {answer[:4000]}")
+        return
     else:
         msg = await update.message.reply_text("💬 Thinking…")
 
@@ -2893,43 +2914,59 @@ async def on_free_message(update: Update, context) -> None:
         logger.warning("⚠️ News search not available (import failed)")
     
     try:
-        # Route to Trappy (GLM 5.3 Flash + agent loop) if user selected it via /llm
-        if context.user_data.get("llm_agent") == "trappy" and run_trappy_credit is not None:
-            # Get the user's linked wallet
-            wallet = ""
-            if USE_POSTGRES:
-                wallet = get_wallet_by_telegram_id_pg(uid) or ""
-                logger.info(f"🔑 Trappy Credit: uid={uid}, wallet={wallet[:10] if wallet else 'NONE'}...")
-            # Check credits by wallet ($0.005 per call) — same system as image generation
-            if USE_POSTGRES and wallet and get_user_credits_usd_balance is not None:
-                balance = await get_user_credits_usd_balance(wallet)
-                logger.info(f"💰 Trappy Credit: balance=${balance:.3f} for wallet={wallet[:10]}...")
-                if balance < 0.005:
-                    await update.message.reply_text(
-                        "❌ Insufficient credits for Trappy ($0.005/call).\n"
-                        "Top up at trappist.land or use /llm to switch to Trappy Free (Groq)."
-                    )
-                    return
-            answer = await run_trappy_credit(uid, prompt, context.bot, update.effective_chat.id, wallet)
-            # Deduct credits — same system as image generation (db.py)
-            if USE_POSTGRES and wallet and consume_user_credits_usd is not None:
-                result = await consume_user_credits_usd(wallet, 0.005, "llm", prompt[:50])
-                logger.info(f"💸 Trappy Credit: deduct result={result}, wallet={wallet[:10]}...")
-                if not result:
-                    logger.warning("⚠️ Failed to deduct $0.005 from wallet %s", wallet[:10])
-            # msg is None in Trappy mode — send the answer directly
-            await update.message.reply_text(f"🤖 {answer[:4000]}")
-        else:
-            # Default: Trappy Free (Groq)
-            answer = await asyncio.get_event_loop().run_in_executor(
-                None, _groq_chat, uid, prompt, news_context, price_context
-            )
-            await msg.edit_text(f"🤖 {answer[:4000]}")
+        # Trappy Free (Groq)
+        answer = await asyncio.get_event_loop().run_in_executor(
+            None, _groq_chat, uid, prompt, news_context, price_context
+        )
+        await msg.edit_text(f"🤖 {answer[:4000]}")
     except Exception as e:
         if "429" in str(e):
             await msg.edit_text("⏳ I'm getting a lot of requests right now — try again in a few seconds 🙏")
         else:
             await msg.edit_text(f"❌ Error: `{str(e)[:200]}`", parse_mode=ParseMode.MARKDOWN)
+
+
+TRAPPY_CALL_COST_USD = 0.005
+_trappy_locks: dict[int, asyncio.Lock] = {}
+
+
+async def _run_trappy_billed(update: Update, context, uid: int, prompt: str) -> str | None:
+    """Run one Trappy call: charge first (atomic), refund if the agent fails. Returns the answer, or None if
+    the user was already told why nothing ran."""
+    wallet = (get_wallet_by_telegram_id_pg(uid) or "") if USE_POSTGRES else ""
+    if not wallet:
+        await update.message.reply_text(
+            "🔗 Link your wallet to use Trappy: get your code at trappist.land/profile, then /verify <code>.\n"
+            "Or use /llm to switch back to Trappy Free."
+        )
+        return None
+    if consume_user_credits_usd is None or add_credits_usd is None:
+        await update.message.reply_text("⚠️ Billing is temporarily unavailable, please try again later.")
+        return None
+
+    # One call at a time per user: parallel messages share the same agent memory and balance
+    lock = _trappy_locks.setdefault(uid, asyncio.Lock())
+    if lock.locked():
+        await update.message.reply_text("⏳ Trappy is still working on your previous message…")
+        return None
+    async with lock:
+        charged = await consume_user_credits_usd(wallet, TRAPPY_CALL_COST_USD, "llm", prompt[:50])
+        if not charged:
+            await update.message.reply_text(
+                f"❌ Insufficient credits for Trappy (${TRAPPY_CALL_COST_USD}/call).\n"
+                "Top up at trappist.land or use /llm to switch to Trappy Free."
+            )
+            return None
+        try:
+            answer = await run_trappy_credit(uid, prompt, context.bot, update.effective_chat.id, wallet)
+        except Exception:
+            await add_credits_usd(wallet, TRAPPY_CALL_COST_USD)
+            logger.exception("Trappy failed, refunded $%s to %s", TRAPPY_CALL_COST_USD, wallet[:10])
+            await update.message.reply_text("❌ Trappy hit an error — you were not charged. Please try again.")
+            return None
+        if answer.startswith("❌") or answer.startswith("Je n'ai pas pu générer"):
+            await add_credits_usd(wallet, TRAPPY_CALL_COST_USD)
+        return answer
 
 
 async def cmd_myid(update: Update, context) -> None:
