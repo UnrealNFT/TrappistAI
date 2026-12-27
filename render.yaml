@@ -43,7 +43,14 @@ services:
     plan: starter
     dockerfilePath: ./Dockerfile.worker
     dockerContext: .
+    # Persistent disk: Trappy conversation memory, assets and saved sessions survive redeploys
+    disk:
+      name: trappy-data
+      mountPath: /data
+      sizeGB: 1
     envVars:
+      - key: TRAPPY_CREDIT_DATA_DIR
+        value: /data/trappy_credit
       # --- TrappistAI Bot ---
       - key: BOT_TOKEN
         sync: false

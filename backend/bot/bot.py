@@ -2928,6 +2928,21 @@ async def on_free_message(update: Update, context) -> None:
 
 TRAPPY_CALL_COST_USD = 0.005
 _trappy_locks: dict[int, asyncio.Lock] = {}
+TRAPPY_MAX_PER_HOUR = int(os.getenv("TRAPPY_MAX_PER_HOUR", "60"))
+_trappy_calls: dict[int, list[float]] = {}
+
+
+def _trappy_rate_limited(uid: int) -> bool:
+    """Sliding one-hour window per user: protects the LLM bill from loops or abuse."""
+    import time as _time
+    now = _time.time()
+    calls = [t for t in _trappy_calls.get(uid, []) if now - t < 3600]
+    if len(calls) >= TRAPPY_MAX_PER_HOUR:
+        _trappy_calls[uid] = calls
+        return True
+    calls.append(now)
+    _trappy_calls[uid] = calls
+    return False
 
 
 async def _run_trappy_billed(update: Update, context, uid: int, prompt: str) -> str | None:
@@ -2948,6 +2963,11 @@ async def _run_trappy_billed(update: Update, context, uid: int, prompt: str) -> 
     lock = _trappy_locks.setdefault(uid, asyncio.Lock())
     if lock.locked():
         await update.message.reply_text("⏳ Trappy is still working on your previous message…")
+        return None
+    if _trappy_rate_limited(uid):
+        await update.message.reply_text(
+            f"🐢 Slow down — Trappy is limited to {TRAPPY_MAX_PER_HOUR} messages per hour. Try again a bit later."
+        )
         return None
     async with lock:
         charged = await consume_user_credits_usd(wallet, TRAPPY_CALL_COST_USD, "llm", prompt[:50])

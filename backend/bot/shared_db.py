@@ -6,7 +6,9 @@ Uses psycopg v3 directly (no SQLAlchemy) for Python 3.14 compatibility
 import os
 import psycopg
 from contextlib import contextmanager
-from decimal import Decimal, ROUND_CEILING
+import sys
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from credit_math import plan_debit  # noqa: E402
 
 DATABASE_URL = os.getenv("DATABASE_URL")
 
@@ -360,33 +362,23 @@ def consume_credits_usd_by_wallet(wallet_address: str, amount_usd: float, admin_
                     return {"success": False, "message": "Wallet not found", "credits_usd_remaining": 0.0,
                             "tokens_remaining": 0, "cost_breakdown": {"usd_consumed": 0.0, "tokens_consumed": 0}}
 
-                credits_usd, tokens = Decimal(str(result[0] or 0)), int(result[1] or 0)
-                cost = Decimal(str(amount_usd))
-                token_usd = Decimal("0.01")
+                credits_usd, tokens = float(result[0] or 0), int(result[1] or 0)
+                plan = plan_debit(result[0], tokens, amount_usd)
 
-                if credits_usd + Decimal(tokens) * token_usd < cost:
+                if plan is None:
                     conn.commit()
                     return {"success": False, "message": "Insufficient balance",
-                            "credits_usd_remaining": float(credits_usd), "tokens_remaining": int(tokens),
+                            "credits_usd_remaining": credits_usd, "tokens_remaining": tokens,
                             "cost_breakdown": {"usd_consumed": 0.0, "tokens_consumed": 0}}
 
-                credits_to_use = min(cost, credits_usd)
-                remaining = cost - credits_to_use
-                tokens_consumed = 0
-                refund = Decimal(0)
-                if remaining > 0:
-                    # Tokens are integers: round up, then give the excess back as credits
-                    tokens_consumed = int((remaining / token_usd).to_integral_value(rounding=ROUND_CEILING))
-                    refund = Decimal(tokens_consumed) * token_usd - remaining
-
-                net_credits = credits_to_use - refund
+                net_credits, tokens_consumed = plan.credits_delta, plan.tokens_used
                 if net_credits != 0:
                     cur.execute("UPDATE users SET credits_usd = COALESCE(credits_usd, 0) - %s WHERE wallet_address = %s",
                                 (net_credits, wallet))
                 if tokens_consumed > 0:
                     cur.execute("UPDATE users SET tokens = tokens - %s WHERE wallet_address = %s",
                                 (tokens_consumed, wallet))
-                usd_consumed = float(credits_to_use)
+                usd_consumed = float(plan.usd_from_credits)
 
                 conn.commit()
                 cur.execute("SELECT COALESCE(credits_usd, 0.0), COALESCE(tokens, 0) FROM users WHERE wallet_address = %s", (wallet,))
@@ -511,30 +503,20 @@ def consume_credits_usd_pg(telegram_user_id: int, amount_usd: float, admin_usern
                         "cost_breakdown": {"usd_consumed": 0.0, "tokens_consumed": 0}
                     }
                 
-                credits_usd, tokens = Decimal(str(result[0] or 0)), int(result[1] or 0)
-                cost = Decimal(str(amount_usd))
-                tokens_as_usd = Decimal(tokens) * Decimal("0.01")
+                credits_usd, tokens = float(result[0] or 0), int(result[1] or 0)
+                plan = plan_debit(result[0], tokens, amount_usd)
 
-                if credits_usd + tokens_as_usd < cost:
+                if plan is None:
                     conn.commit()
                     return {
                         "success": False,
-                        "message": f"Insufficient balance: need ${amount_usd:.3f}, have ${float(credits_usd + tokens_as_usd):.3f}",
-                        "credits_usd_remaining": float(credits_usd),
-                        "tokens_remaining": int(tokens),
+                        "message": f"Insufficient balance: need ${amount_usd:.3f}, have ${credits_usd + tokens * 0.01:.3f}",
+                        "credits_usd_remaining": credits_usd,
+                        "tokens_remaining": tokens,
                         "cost_breakdown": {"usd_consumed": 0.0, "tokens_consumed": 0}
                     }
 
-                credits_to_use = min(cost, credits_usd)
-                remaining = cost - credits_to_use
-                tokens_consumed = 0
-                refund = Decimal(0)
-                if remaining > 0:
-                    # Tokens are integers: round up, then give the excess back as credits
-                    tokens_consumed = int((remaining / Decimal("0.01")).to_integral_value(rounding=ROUND_CEILING))
-                    refund = Decimal(tokens_consumed) * Decimal("0.01") - remaining
-
-                net_credits = credits_to_use - refund
+                net_credits, tokens_consumed = plan.credits_delta, plan.tokens_used
                 if net_credits != 0:
                     cur.execute(
                         "UPDATE users SET credits_usd = COALESCE(credits_usd, 0) - %s WHERE wallet_address = %s",
@@ -545,7 +527,7 @@ def consume_credits_usd_pg(telegram_user_id: int, amount_usd: float, admin_usern
                         "UPDATE users SET tokens = tokens - %s WHERE wallet_address = %s",
                         (tokens_consumed, wallet_address)
                     )
-                usd_consumed = float(credits_to_use)
+                usd_consumed = float(plan.usd_from_credits)
 
                 conn.commit()
                 

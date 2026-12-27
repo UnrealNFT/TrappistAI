@@ -3,7 +3,7 @@ Database operations for TrappistAI
 Uses SQLAlchemy with SQLite for testing
 """
 import os
-from decimal import Decimal, ROUND_CEILING
+from credit_math import plan_debit
 from sqlalchemy import create_engine, text
 from sqlalchemy.pool import StaticPool
 from dotenv import load_dotenv
@@ -12,8 +12,6 @@ import asyncpg
 load_dotenv()
 
 DATABASE_URL = os.getenv("DATABASE_URL", "sqlite:///./trappistai.db")
-
-TOKEN_USD = Decimal("0.01")  # 1 legacy token = $0.01
 
 # Create engine
 if DATABASE_URL.startswith("sqlite"):
@@ -166,25 +164,12 @@ async def consume_user_credits_usd(wallet_address: str, amount_usd: float, gen_t
                 trans.rollback()
                 return False
 
-            credits_usd = Decimal(str(row[0] or 0))
-            tokens = int(row[1]) if row[1] else 0
-            cost = Decimal(str(amount_usd))
-            tokens_as_usd = Decimal(tokens) * TOKEN_USD
-
-            if credits_usd + tokens_as_usd < cost:
+            plan = plan_debit(row[0], row[1], amount_usd)
+            if plan is None:
                 trans.rollback()
                 return False
+            net_credits, tokens_used = plan.credits_delta, plan.tokens_used
 
-            credits_to_use = min(cost, credits_usd)
-            remaining = cost - credits_to_use
-            tokens_used = 0
-            refund = Decimal(0)
-            if remaining > 0:
-                # Tokens are integers: round up, then give the excess back as credits
-                tokens_used = int((remaining / TOKEN_USD).to_integral_value(rounding=ROUND_CEILING))
-                refund = Decimal(tokens_used) * TOKEN_USD - remaining
-
-            net_credits = credits_to_use - refund
             if net_credits != 0:
                 conn.execute(
                     text("UPDATE users SET credits_usd = COALESCE(credits_usd, 0) - :amount, "
@@ -588,24 +573,12 @@ async def consume_credits_usd(wallet_address: str, cost_usd: float, gen_type: st
                 trans.rollback()
                 return False
             
-            credits_usd = Decimal(str(row[0] or 0))
-            tokens = int(row[1] or 0)
-            cost = Decimal(str(cost_usd))
-
-            if credits_usd + Decimal(tokens) * TOKEN_USD < cost:
+            plan = plan_debit(row[0], row[1], cost_usd)
+            if plan is None:
                 trans.rollback()
                 return False
+            net_credits, tokens_to_use = plan.credits_delta, plan.tokens_used
 
-            credits_to_use = min(cost, credits_usd)
-            remaining_cost = cost - credits_to_use
-            tokens_to_use = 0
-            refund = Decimal(0)
-            if remaining_cost > 0:
-                # Tokens are integers: round up, then give the excess back as credits
-                tokens_to_use = int((remaining_cost / TOKEN_USD).to_integral_value(rounding=ROUND_CEILING))
-                refund = Decimal(tokens_to_use) * TOKEN_USD - remaining_cost
-
-            net_credits = credits_to_use - refund
             if net_credits != 0:
                 conn.execute(
                     text("""
