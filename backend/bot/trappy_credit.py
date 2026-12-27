@@ -27,6 +27,8 @@ from credit_client import CreditClient
 from credit_toolbox import CreditToolbox, CreditLLM, CREDIT_TOOLS, WEBSITE_PRICE_USD
 from telegram_chat import TelegramChat
 
+log = logging.getLogger(__name__)
+
 # System prompt for credits mode — derive from x402 prompt, replacing x402/CSPR mentions
 _x402_prompt = os.getenv("TRAPPY_SYSTEM_PROMPT", "")
 if _x402_prompt:
@@ -189,9 +191,13 @@ async def on_credit_callback(update, context) -> None:
     chat = TelegramChat(context.bot, chat_id)
 
     if action == "ses":
-        toolbox, agent = _ensure_runtime(chat_id)
-        await _session_button(update, context, toolbox)
-        _sync_assets(chat_id)
+        try:
+            toolbox, agent = _ensure_runtime(chat_id)
+            await _session_button(update, context, toolbox)
+            _sync_assets(chat_id)
+        except Exception as exc:
+            log.exception("session button %r failed", query.data)
+            await chat.say(f"❌ Session action failed: {type(exc).__name__}: {str(exc)[:150]}")
         return
 
     toolbox = _toolboxes.get(chat_id)
