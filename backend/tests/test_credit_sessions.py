@@ -127,3 +127,42 @@ def test_saved_sessions_are_published_to_the_website_and_deleted_with_it(tmp_pat
     name = asyncio.run(scenario())
     assert calls == [("push", name, "Rocket", 1, "https://site.example", {"logo": "https://r2/logo.png"}),
                      ("drop", name)]
+
+
+def test_prepare_token_summary_shows_real_balance_and_warns_when_short(tmp_path):
+    import asyncio
+    from decimal import Decimal
+
+    tb = make_toolbox(tmp_path)
+    tb.pending = {}
+    tb.network_of = lambda chat_id: "mainnet"
+    tb.assets = {1: {"website": "https://site.example"}}
+    tb.client = SimpleNamespace(http=None)
+
+    async def fee(network):
+        return Decimal("5")
+
+    async def short(network):
+        return Decimal("461.56")
+
+    asked = []
+
+    class Chat:
+        async def ask_confirmation(self, pending):
+            asked.append(pending.summary)
+
+    tb._mint_fee_cspr = fee
+    tb._linked_balance_cspr = short
+    args = {"name": "Tomahawk", "symbol": "TOMA", "description": "missile meme", "logo_url": "https://x/logo.png"}
+    result = asyncio.run(tb._prepare_token(args, 1, 2, Chat()))
+
+    assert result["status"] == "waiting_for_user_confirmation"
+    assert "Wallet balance: 461.56 CSPR" in asked[0]
+    assert "less than the 1,005 CSPR needed" in asked[0]
+
+    async def unknown(network):
+        return None
+
+    tb._linked_balance_cspr = unknown
+    asyncio.run(tb._prepare_token(args, 1, 2, Chat()))
+    assert "Wallet balance" not in asked[1]

@@ -181,6 +181,28 @@ class CreditToolbox(Toolbox):
             return {"wallet": wallet, "error": "Could not fetch balance (cspr.cloud unavailable)"}
         return {"wallet": wallet, "networks": results}
 
+    async def _linked_balance_cspr(self, network: str) -> Decimal | None:
+        """Balance of the user's linked wallet, None when it can't be read."""
+        wallet, cloud_key = self.user_wallet, self.settings.cspr_cloud_key
+        if not wallet or not cloud_key:
+            return None
+        base_url = "https://api.cspr.cloud" if network == "mainnet" else "https://api.testnet.cspr.cloud"
+        try:
+            async with httpx.AsyncClient(timeout=10) as http:
+                resp = await http.get(f"{base_url}/accounts/{wallet}", headers={"authorization": cloud_key})
+            if resp.status_code != 200:
+                return None
+            return Decimal(int(resp.json().get("data", {}).get("balance", 0) or 0)) / casper.MOTES_PER_CSPR
+        except Exception:
+            return None
+
+    async def _mint_fee_cspr(self, network: str) -> Decimal:
+        try:
+            config = await token_flow.ghostminter_config(network, self.client.http)
+            return Decimal(config["fees"]["mint"]) / casper.MOTES_PER_CSPR
+        except Exception:
+            return Decimal("0")
+
     async def _prepare_token(self, args, chat_id, user_id, chat) -> dict:
         """Prepare a token for the Mini App. In credits mode, the user signs — we
         don't check the bot's CSPR balance (there is none). We skip token_flow.estimate
@@ -224,10 +246,18 @@ class CreditToolbox(Toolbox):
             await chat.photo(image.url, f"Logo (paid with credits)")
             request = replace(request, logo_url=image.url)
 
-        # In credits mode, we don't check the bot's CSPR balance — the user pays
-        # via the Mini App. Build a minimal cost estimate for the summary.
-        cost = {"mint_fee_cspr": Decimal("0"), "initial_buy_cspr": Decimal(buy), "balance_cspr": Decimal("0")}
+        # The user pays via the Mini App with their own wallet: show the linked wallet's
+        # real balance and the real Ghostminter fee instead of placeholders.
+        mint_fee = await self._mint_fee_cspr(network)
+        balance = await self._linked_balance_cspr(network)
+        cost = {"mint_fee_cspr": mint_fee, "initial_buy_cspr": Decimal(buy),
+                "balance_cspr": balance if balance is not None else Decimal("0")}
         summary = self._summary(network, request, cost)
+        if balance is None:
+            summary = summary.replace(f"Wallet balance: {_cspr(Decimal('0'))} CSPR\n", "")
+        elif balance < cost["initial_buy_cspr"] + mint_fee:
+            summary += (f"\n⚠️ Your linked wallet holds {_cspr(balance)} CSPR, less than the "
+                        f"{_cspr(cost['initial_buy_cspr'] + mint_fee)} CSPR needed. Fund it before signing.")
         pending = Pending(uuid.uuid4().hex[:12], chat_id, user_id, network, request, summary, time.time())
         self.pending[pending.id] = pending
         await chat.ask_confirmation(pending)
