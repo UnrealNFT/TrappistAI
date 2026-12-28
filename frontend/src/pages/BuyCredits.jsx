@@ -260,7 +260,7 @@ export default function BuyCredits({ wallet, balance, provider, onPurchaseComple
     <div className="min-h-screen bg-black p-6">
       <SEO
         title="Buy AI Generation Credits with CSPR | TrappistAI"
-        description="Buy credits to generate images, music, 3D models and chat with AI on TrappistAI. Pay with CSPR tokens on Casper blockchain."
+        description="Buy credits to generate images, music, 3D models and chat with AI on TrappistAI. Pay with CSPR on Casper blockchain."
         keywords="buy AI credits, CSPR credits, AI generation credits, Casper blockchain payment"
       />
 
@@ -342,7 +342,7 @@ export default function BuyCredits({ wallet, balance, provider, onPurchaseComple
                 <p>🔊 Soundtrack always included on videos — no extra charge</p>
                 <p>🖼️→🎬 Image-to-video available at the same price</p>
                 <p>🎁 Failed generations are automatically refunded</p>
-                <p>💬 AI Chat is free — 0 tokens</p>
+                <p>💬 AI Chat is free</p>
               </div>
             </div>
           )}

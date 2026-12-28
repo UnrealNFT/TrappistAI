@@ -2358,12 +2358,13 @@ async def cmd_gift(update: Update, context) -> None:
     args = context.args
     if len(args) != 2:
         await update.message.reply_text(
-            "🎁 *Gift Tokens Command*\n\n"
+            "🎁 *Gift Credits Command*\n\n"
             "Usage: `/gift @username AMOUNT`\n"
             "   or: `/gift USER_ID AMOUNT`\n\n"
+            "AMOUNT is in cents of credit (1 = $0.01).\n\n"
             "Examples:\n"
-            "`/gift @turtlian 50` — gift 50 tokens to @turtlian\n"
-            "`/gift 123456 20` — gift 20 tokens to user 123456",
+            "`/gift @turtlian 50` — gift $0.50 of credits to @turtlian\n"
+            "`/gift 123456 20` — gift $0.20 of credits to user 123456",
             parse_mode=ParseMode.MARKDOWN,
         )
         return
@@ -2401,15 +2402,15 @@ async def cmd_gift(update: Update, context) -> None:
             )
             return
     
-    # Add tokens
+    # Add credits (stored as legacy 1-cent units)
     new_bal = add_tokens(target_id, amount)
     
     # Notify admin
     await update.message.reply_text(
         f"✅ *Gift sent!*\n\n"
         f"👤 Recipient: {target_display}\n"
-        f"🎁 Amount: *{amount} token(s)*\n"
-        f"💰 New balance: *{new_bal} token(s)*",
+        f"🎁 Amount: *${amount * 0.01:.2f}*\n"
+        f"💰 New gifted balance: *${new_bal * 0.01:.2f}*",
         parse_mode=ParseMode.MARKDOWN,
     )
     
@@ -2418,17 +2419,17 @@ async def cmd_gift(update: Update, context) -> None:
         await context.bot.send_message(
             chat_id=target_id,
             text=f"🎁 *Gift received!*\n\n"
-                 f"You received *{amount} token(s)* from the TrappistAI team!\n\n"
-                 f"💰 New balance: *{new_bal} token(s)*\n\n"
+                 f"You received *${amount * 0.01:.2f} of credits* from the TrappistAI team!\n\n"
+                 f"💰 Gifted credits: *${new_bal * 0.01:.2f}*\n\n"
                  f"🖼 Try `/image your prompt` to generate AI images\n"
                  f"🎵 Or `/music` to create custom songs!",
             parse_mode=ParseMode.MARKDOWN,
         )
-        logger.info(f"✅ Notified user {target_id} about gift of {amount} tokens")
+        logger.info(f"✅ Notified user {target_id} about gift of {amount} cents of credits")
     except Exception as e:
         logger.warning(f"⚠️ Could not notify user {target_id}: {e}")
         await update.message.reply_text(
-            f"⚠️ Tokens added but could not notify user.\n"
+            f"⚠️ Credits added but could not notify user.\n"
             f"User may have blocked the bot or hasn't started it yet.",
             parse_mode=ParseMode.MARKDOWN
         )
@@ -3065,7 +3066,7 @@ async def cmd_admin(update: Update, context) -> None:
         
         # Notify admin
         await update.message.reply_text(
-            f"✅ +{amount} tokens for {target_display} — new balance: *{new_bal}*",
+            f"✅ +${amount * 0.01:.2f} credits for {target_display} — gifted balance: *${new_bal * 0.01:.2f}*",
             parse_mode=ParseMode.MARKDOWN,
         )
         
@@ -3074,8 +3075,8 @@ async def cmd_admin(update: Update, context) -> None:
             await context.bot.send_message(
                 chat_id=target_id,
                 text=f"🎁 *Gift received!*\n\n"
-                     f"You received *{amount} token(s)* from the TrappistAI team!\n\n"
-                     f"💰 New balance: *{new_bal} token(s)*\n\n"
+                     f"You received *${amount * 0.01:.2f} of credits* from the TrappistAI team!\n\n"
+                     f"💰 Gifted credits: *${new_bal * 0.01:.2f}*\n\n"
                      f"Use `/image` to generate images or `/music` to create songs!",
                 parse_mode=ParseMode.MARKDOWN,
             )
@@ -3092,7 +3093,7 @@ async def cmd_admin(update: Update, context) -> None:
         await update.message.reply_text(
             f"👤 User `{target_id}`:\n"
             f"💰 USD credits: `${balance['credits_usd']:.3f}`\n"
-            f"🎫 Legacy tokens: `{balance['tokens']}`\n"
+            f"🎫 Legacy credits: `${balance['tokens'] * 0.01:.2f}`\n"
             f"💵 Total (USD): `${balance['total_usd_equivalent']:.3f}`",
             parse_mode=ParseMode.MARKDOWN
         )
@@ -3129,7 +3130,7 @@ async def cmd_admin(update: Update, context) -> None:
         if not rows:
             await update.message.reply_text("Empty DB.")
             return
-        lines = "\n".join(f"`{r[0]}` : {r[1]} tokens" for r in rows)
+        lines = "\n".join(f"`{r[0]}` : ${r[1] * 0.01:.2f}" for r in rows)
         await update.message.reply_text(f"📊 *Users (top 20):*\n{lines}", parse_mode=ParseMode.MARKDOWN)
     else:
         await update.message.reply_text(
@@ -3139,7 +3140,7 @@ async def cmd_admin(update: Update, context) -> None:
             "`/admin list`\n"
             "`/admin fetch TASK_ID USER_ID`\n\n"
             "*Quick alias:*\n"
-            "`/gift @username AMOUNT` — gift tokens to user",
+            "`/gift @username AMOUNT` — gift credits (AMOUNT in cents)",
             parse_mode=ParseMode.MARKDOWN,
         )
 
@@ -3606,8 +3607,8 @@ def _kb_vid_mode():
 
 def _kb_vid_duration():
     return InlineKeyboardMarkup([
-        [InlineKeyboardButton("⏱ 5 sec (25 tokens)", callback_data="viddur:5"),
-         InlineKeyboardButton("⏱ 10 sec (50 tokens)", callback_data="viddur:10")],
+        [InlineKeyboardButton("⏱ 5 sec ($0.50)", callback_data="viddur:5"),
+         InlineKeyboardButton("⏱ 10 sec ($1.00)", callback_data="viddur:10")],
         [InlineKeyboardButton("❌ Cancel", callback_data="viddur:cancel")],
     ])
 

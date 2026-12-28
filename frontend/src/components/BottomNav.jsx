@@ -23,8 +23,8 @@ export default function BottomNav({ wallet, balance }) {
       {wallet && (
         <div className="px-4 py-2 bg-green-500/10 border-b border-green-500/30">
           <div className="flex items-center justify-between text-xs">
-            <span className="text-green-300/60">Your Balance</span>
-            <span className="font-bold text-green-400 animate-glow">{balance} tokens</span>
+            <span className="text-green-300/60">Your Credits</span>
+            <span className="font-bold text-green-400 animate-glow">{balance}</span>
           </div>
         </div>
       )}

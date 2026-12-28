@@ -240,13 +240,13 @@ export default function Generate({ wallet, balance, onBalanceUpdate }) {
       // ===== MUSIC FLOW =====
       if (action === 'music_hm' || action === 'music_minimax') {
         const quality = action === 'music_hm' ? 'hm' : 'minimax'
-        const cost = quality === 'hm' ? 14 : 10
+        const cost = '$0.35'
         const qualityLabel = quality === 'hm' ? 'HeartMuLa' : 'MiniMax 2.5 HD'
         
         setCurrentFlow('music_style')
         setFlowData({ ...flowData, musicQuality: quality })
         
-        addMessage('assistant', `✅ **${qualityLabel}** selected (${cost} tokens)\n\n🎼 **Step 2/4 — Choose your style:**`, 
+        addMessage('assistant', `✅ **${qualityLabel}** selected (${cost})\n\n🎼 **Step 2/4 — Choose your style:**`, 
           Object.keys(MUSIC_STYLES).map(key => ({
             label: `${MUSIC_STYLES[key].emoji} ${MUSIC_STYLES[key].label}`,
             action: `music_style_${key}`
@@ -687,9 +687,9 @@ export default function Generate({ wallet, balance, onBalanceUpdate }) {
       setShowUploadPrompt(false)
       
       // NO user message for upload (like Telegram - inline action)
-      addMessage('assistant', '🎨 **Choose 3D Quality:**\n\n⚡ **Sans texture** — 25 tokens (~5 min)\n   └ Géométrie pure, monochrome\n\n🎨 **Avec texture** — 35 tokens (~10 min)\n   └ Couleurs et textures complètes', [
-        { label: '⚡ Sans texture (25 tokens)', action: '3d_quality_notex' },
-        { label: '🎨 Avec texture (35 tokens)', action: '3d_quality_tex' }
+      addMessage('assistant', '🎨 **Choose 3D Quality:**\n\n⚡ **Sans texture** — $0.50 (~5 min)\n   └ Géométrie pure, monochrome\n\n🎨 **Avec texture** — $0.75 (~10 min)\n   └ Couleurs et textures complètes', [
+        { label: '⚡ Sans texture ($0.50)', action: '3d_quality_notex' },
+        { label: '🎨 Avec texture ($0.75)', action: '3d_quality_tex' }
       ])
     }
     reader.readAsDataURL(file)
@@ -700,10 +700,10 @@ export default function Generate({ wallet, balance, onBalanceUpdate }) {
     const walletToUse = wallet || 'test_wallet_01234567890abcdef'
     const duration = flowData.videoDuration || 5
     const aspect = flowData.videoAspect || '16:9'
-    const cost = duration <= 5 ? 25 : 50
+    const cost = duration <= 5 ? '$0.50' : '$1.00'
 
     setLoading(true)
-    addMessage('assistant', `🎬 **Starting video generation...**\n_Seedance 1.5 · ${duration}s · ${aspect} · ${audio ? 'audio' : 'no audio'}_\n_Cost: ${cost} tokens_\n⏳ Estimated time: 2-10 minutes\n\n💡 **You can close this page!** Generation continues in background.`)
+    addMessage('assistant', `🎬 **Starting video generation...**\n_Seedance 1.5 · ${duration}s · ${aspect} · ${audio ? 'audio' : 'no audio'}_\n_Cost: ${cost}_\n⏳ Estimated time: 2-10 minutes\n\n💡 **You can close this page!** Generation continues in background.`)
 
     try {
       const res = await generateVideo(walletToUse, flowData.videoPrompt, null, duration, aspect, audio)
@@ -754,14 +754,14 @@ export default function Generate({ wallet, balance, onBalanceUpdate }) {
   // Handle 3D generation
   const handle3DGeneration = async (withTexture) => {
     const walletToUse = wallet || 'test_wallet_01234567890abcdef'
-    const cost = withTexture ? 35 : 25
+    const cost = withTexture ? '$0.75' : '$0.50'
     
     setLoading(true)
     // NO user message for inline button click (like Telegram)
     
     // Create message for this generation
     const messageId = Date.now()
-    addMessage('assistant', `🎨 **Starting 3D generation...**\n_Cost: ${cost} tokens_\n⏳ Estimated time: 5-10 minutes\n\n💡 **You can close this page!** Generation continues in background.`)
+    addMessage('assistant', `🎨 **Starting 3D generation...**\n_Cost: ${cost}_\n⏳ Estimated time: 5-10 minutes\n\n💡 **You can close this page!** Generation continues in background.`)
 
     try {
       // Use image preview as data URL
@@ -788,7 +788,7 @@ export default function Generate({ wallet, balance, onBalanceUpdate }) {
   const handleMusicGeneration = async () => {
     const walletToUse = wallet || 'test_wallet_01234567890abcdef'
     const quality = flowData.musicQuality
-    const cost = 15  // flat price, both engines (parity TG bot + x402)
+    const cost = '$0.35'  // flat price, both engines (parity TG bot + x402)
     const lyrics = flowData.musicLyrics || ''
     const styleLabel = MUSIC_STYLES[flowData.musicStyle]?.label || flowData.musicStyle
     
@@ -799,7 +799,7 @@ export default function Generate({ wallet, balance, onBalanceUpdate }) {
     
     // Create message for this generation
     const messageId = Date.now()
-    addMessage('assistant', `🎵 **Starting music generation...**\n_Cost: ${cost} tokens_\n⏳ Estimated time: 2-10 minutes\n\n💡 **You can close this page!** Generation continues in background.`)
+    addMessage('assistant', `🎵 **Starting music generation...**\n_Cost: ${cost}_\n⏳ Estimated time: 2-10 minutes\n\n💡 **You can close this page!** Generation continues in background.`)
 
     try {
       const res = await generateMusic(walletToUse, lyrics, tags, quality)
@@ -938,8 +938,8 @@ export default function Generate({ wallet, balance, onBalanceUpdate }) {
       if (command === '/music') {
         addMessage('user', userMessage)
         addMessage('assistant', '🎵 **Music Generation**\n\nChoose quality:', [
-          { label: '🎵 HeartMuLa (15 tokens)', action: 'music_hm' },
-          { label: '🎶 MiniMax HD (15 tokens)', action: 'music_minimax' }
+          { label: '🎵 HeartMuLa ($0.35)', action: 'music_hm' },
+          { label: '🎶 MiniMax HD ($0.35)', action: 'music_minimax' }
         ])
         return
       }
@@ -950,8 +950,8 @@ export default function Generate({ wallet, balance, onBalanceUpdate }) {
         if (args) {
           setFlowData({ ...flowData, videoPrompt: args })
           addMessage('assistant', '🎬 **Video Generation — Seedance 1.5**\n\nChoose the duration:', [
-            { label: '⏱ 5 sec (25 tokens)', action: 'video_duration_5' },
-            { label: '⏱ 10 sec (50 tokens)', action: 'video_duration_10' }
+            { label: '⏱ 5 sec ($0.50)', action: 'video_duration_5' },
+            { label: '⏱ 10 sec ($1.00)', action: 'video_duration_10' }
           ])
         } else {
           setCurrentFlow('video_prompt')
@@ -965,7 +965,7 @@ export default function Generate({ wallet, balance, onBalanceUpdate }) {
         addMessage('user', userMessage)
         if (args) {
           setFlowData({ ...flowData, ttsText: args })
-          addMessage('assistant', '🎙 **Text to Speech** (1 token)\n\nChoose a voice:', [
+          addMessage('assistant', '🎙 **Text to Speech** ($0.005)\n\nChoose a voice:', [
             { label: '🤖 Auto (detect language)', action: 'tts_voice_auto' },
             { label: '🇫🇷 Français — Femme', action: 'tts_voice_fr-female' },
             { label: '🇫🇷 Français — Homme', action: 'tts_voice_fr-male' },
@@ -974,7 +974,7 @@ export default function Generate({ wallet, balance, onBalanceUpdate }) {
           ])
         } else {
           setCurrentFlow('tts_text')
-          addMessage('assistant', '🎙 **Text to Speech** (1 token)\n\nSend me the text to speak (max 2000 chars):\n_(or /cancel)_')
+          addMessage('assistant', '🎙 **Text to Speech** ($0.005)\n\nSend me the text to speak (max 2000 chars):\n_(or /cancel)_')
         }
         return
       }
@@ -1009,8 +1009,8 @@ export default function Generate({ wallet, balance, onBalanceUpdate }) {
       setFlowData({ ...flowData, videoPrompt: userMessage })
       setCurrentFlow('chat')
       addMessage('assistant', '🎬 **Choose the duration:**', [
-        { label: '⏱ 5 sec (25 tokens)', action: 'video_duration_5' },
-        { label: '⏱ 10 sec (50 tokens)', action: 'video_duration_10' }
+        { label: '⏱ 5 sec ($0.50)', action: 'video_duration_5' },
+        { label: '⏱ 10 sec ($1.00)', action: 'video_duration_10' }
       ])
       return
     }
@@ -1082,11 +1082,11 @@ export default function Generate({ wallet, balance, onBalanceUpdate }) {
       addMessage('user', userMessage)
       
       const quality = flowData.musicQuality
-      const cost = quality === 'hm' ? 14 : 10
+      const cost = '$0.35'
       
       // Create message for this generation
       const messageId = Date.now()
-      addMessage('assistant', `🎸 **Starting instrumental generation...**\n_Cost: ${cost} tokens_\n⏳ Estimated time: 2-10 minutes\n\n💡 **You can close this page!** Generation continues in background.`)
+      addMessage('assistant', `🎸 **Starting instrumental generation...**\n_Cost: ${cost}_\n⏳ Estimated time: 2-10 minutes\n\n💡 **You can close this page!** Generation continues in background.`)
       
       try {
         const res = await generateMusic(walletToUse, '', userMessage, quality)
@@ -1123,7 +1123,7 @@ export default function Generate({ wallet, balance, onBalanceUpdate }) {
     <div className="container mx-auto px-4 py-8 h-screen flex flex-col">
       <SEO
         title="Generate AI Images, Music & 3D Models | TrappistAI"
-        description="Create AI-generated images, music tracks, 3D models and chat with AI on TrappistAI. Pay with CSPR tokens or via the x402 protocol."
+        description="Create AI-generated images, music tracks, 3D models and chat with AI on TrappistAI. Pay with credits (bought in CSPR) or via the x402 protocol."
         keywords="AI image generator, AI music generator, AI 3D generator, generate with CSPR, x402 generation, Casper AI"
       />
 
@@ -1153,7 +1153,7 @@ export default function Generate({ wallet, balance, onBalanceUpdate }) {
                           className="w-full rounded-lg border border-green-500/30"
                         />
                         <div className="mt-2 flex items-center justify-between text-sm">
-                          <span className="text-green-400">Tokens used: {msg.result.tokensUsed}</span>
+                          <span className="text-green-400">Done ✓</span>
                           <a 
                             href={msg.result.url} 
                             download 
@@ -1179,7 +1179,7 @@ export default function Generate({ wallet, balance, onBalanceUpdate }) {
                           <source src={msg.result.url} type="audio/mpeg" />
                         </audio>
                         <div className="mt-2 flex items-center justify-between text-sm">
-                          <span className="text-green-400">Tokens used: {msg.result.tokensUsed}</span>
+                          <span className="text-green-400">Done ✓</span>
                           <a 
                             href={msg.result.url} 
                             download 
@@ -1204,7 +1204,7 @@ export default function Generate({ wallet, balance, onBalanceUpdate }) {
                           </div>
                         </div>
                         <div className="mt-2 flex items-center justify-between text-sm">
-                          <span className="text-green-400">Tokens used: {msg.result.tokensUsed}</span>
+                          <span className="text-green-400">Done ✓</span>
                           <a 
                             href={msg.result.url} 
                             download 
@@ -1225,7 +1225,7 @@ export default function Generate({ wallet, balance, onBalanceUpdate }) {
                           src={msg.result.url}
                         />
                         <div className="mt-2 flex items-center justify-between text-sm">
-                          <span className="text-green-400">Tokens used: {msg.result.tokensUsed}</span>
+                          <span className="text-green-400">Done ✓</span>
                           <a
                             href={msg.result.url}
                             download
@@ -1247,7 +1247,7 @@ export default function Generate({ wallet, balance, onBalanceUpdate }) {
                           src={msg.result.url}
                         />
                         <div className="mt-2 text-sm">
-                          <span className="text-green-400">Tokens used: {msg.result.tokensUsed}</span>
+                          <span className="text-green-400">Done ✓</span>
                         </div>
                       </div>
                     )}
@@ -1353,7 +1353,7 @@ export default function Generate({ wallet, balance, onBalanceUpdate }) {
           {/* Current balance */}
           <div className="mt-2 text-center">
             <span className="text-green-400/60 text-sm">
-              Balance: <span className="font-semibold text-green-400">{balance}</span> tokens
+              Credits: <span className="font-semibold text-green-400">{balance}</span>
             </span>
           </div>
         </div>
