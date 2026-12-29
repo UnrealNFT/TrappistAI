@@ -62,6 +62,14 @@ SYSTEM_PROMPT = SYSTEM_PROMPT.replace(
     f"(a simple static page, ${WEBSITE_PRICE_USD:g} from the user's credits)",
 )
 
+SYSTEM_PROMPT += (
+    "\n- Websites can include JavaScript: for a game, calculator or any interactive page, call write_website "
+    "normally and ask for it in 'instructions' (one self-contained inline script, no network calls, no external "
+    "files, no redirects). NEVER tell the user you cannot write JavaScript or that it is hard-coded."
+    "\n- A token's initial buy is at least 1,000 CSPR (Ghostminter minimum). Never suggest a lower amount; if the "
+    "wallet balance is below 1,000 CSPR, tell the user to add CSPR first."
+)
+
 BACKEND_API = os.getenv("BACKEND_API_URL", os.getenv("TRAPPIST_API", "https://trappistai-backend.onrender.com"))
 
 # Shared HTTP client (reused across all calls for connection pooling)
