@@ -590,13 +590,16 @@ class Toolbox:
             log.exception("tool %s failed", name)
             return {"error": "Unexpected error, nothing was lost. Please try again."}
 
+    async def _write_page(self, instructions: str, current: str | None) -> str:
+        return await website.write_page(self.llm, instructions, current)
+
     async def _write_website(self, args, chat_id, user_id, chat) -> dict:
         instructions = str(args.get("instructions", "")).strip()
         if len(instructions) < 10:
             return {"error": "Describe the website: theme, sections and texts"}
         current = self.sites.load(chat_id)
         modify = bool(args.get("modify")) and current is not None
-        html = await website.write_page(self.llm, instructions, current.html if modify else None)
+        html = await self._write_page(instructions, current.html if modify else None)
         # Verify the HTML is valid and not empty
         if not html or len(html.strip()) < 200:
             return {"error": "The generated HTML is too short or empty. Please try again with more details."}

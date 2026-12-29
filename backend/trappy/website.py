@@ -48,8 +48,42 @@ _HANDLER = re.compile(r"\son[a-z]+\s*=\s*(\"[^\"]*\"|'[^']*'|[^\s>]+)", re.I)
 _JS_URL = re.compile(r"""(href|src|action)\s*=\s*(["']?)\s*javascript:""", re.I)
 
 
-def clean_html(raw: str) -> str:
-    """Take the HTML out of the model's answer and strip everything that could run code"""
+_SCRIPT_BLOCK = re.compile(r"<script\b([^>]*)>(.*?)</script\s*>", re.S | re.I)
+_SCRIPT_SRC = re.compile(r"\bsrc\s*=", re.I)
+_RISKY_JS = re.compile(
+    r"window\s*\.\s*open|\.\s*cookie\b|\beval\s*\(|new\s+Function|\bimport\s*\(|\bimportScripts\b"
+    r"|\blocation\s*(?:\.\s*(?:href|assign|replace)\b|=(?!=))|\.\s*location\s*(?:\.\s*href\s*)?=(?!=)",
+    re.I)
+# Inline scripts can run but cannot reach the network, load code or submit forms: the browser enforces it.
+JS_SITE_CSP = ("default-src 'none'; img-src https: data:; media-src https: data:; style-src 'unsafe-inline'; "
+               "script-src 'unsafe-inline'; connect-src 'none'; form-action 'none'; base-uri 'none'")
+
+
+def _keep_inline_js(text: str) -> str:
+    """Keep self-contained inline scripts; drop remote ones and any that navigate away, open popups or read cookies"""
+    def check(match: re.Match) -> str:
+        attrs, body = match.group(1), match.group(2)
+        if _SCRIPT_SRC.search(attrs) or _RISKY_JS.search(body):
+            return ""
+        return match.group(0)
+    text = _SCRIPT_BLOCK.sub(check, text)
+    text = _SCRIPT.sub(lambda m: m.group(0) if _SCRIPT_BLOCK.fullmatch(m.group(0)) else "", text)
+    text = _JS_URL.sub(r"\1=\2#", text)
+    text = re.sub(r"<meta\b[^>]*http-equiv\s*=\s*[\"']?content-security-policy[^>]*>", "", text, flags=re.I)
+    csp = f'<meta http-equiv="Content-Security-Policy" content="{JS_SITE_CSP}">'
+    head = re.search(r"<head\b[^>]*>", text, re.I)
+    if head:
+        return text[:head.end()] + csp + text[head.end():]
+    return re.sub(r"(<html\b[^>]*>)", rf"\1<head>{csp}</head>", text, count=1, flags=re.I)
+
+
+def clean_html_js(raw: str) -> str:
+    """Like clean_html, but inline JavaScript is allowed (small games, interactive widgets)"""
+    return clean_html(raw, allow_js=True)
+
+
+def clean_html(raw: str, allow_js: bool = False) -> str:
+    """Take the HTML out of the model's answer and strip everything that could run code (unless ``allow_js``)"""
     text = (raw or "").strip()
     fenced = _FENCE.search(text)
     if fenced:
@@ -68,16 +102,20 @@ def clean_html(raw: str) -> str:
         # Remove any trailing incomplete tags
         text = re.sub(r"<[^>]*$", "", text)  # drop incomplete last tag
         text += "\n</body>\n</html>"
-    text = _SCRIPT.sub("", text)
-    text = _HANDLER.sub("", text)
-    text = _JS_URL.sub(r"\1=\2#", text)
+    if allow_js:
+        text = _keep_inline_js(text)
+    else:
+        text = _SCRIPT.sub("", text)
+        text = _HANDLER.sub("", text)
+        text = _JS_URL.sub(r"\1=\2#", text)
     if len(text.encode()) > MAX_HTML_BYTES:
         raise WebsiteError("The page is too big, ask for something simpler")
     return text
 
 
-async def write_page(llm: LLM, instructions: str, current: str | None = None) -> str:
-    """A new page, or a modified version of ``current``"""
+async def write_page(llm: LLM, instructions: str, current: str | None = None, *,
+                     prompt: str = WRITER_PROMPT, clean=clean_html) -> str:
+    """A new page, or a modified version of ``current``. ``prompt`` and ``clean`` let a caller change the rules."""
     if current:
         user = (f"Here is the current page:\n\n{current}\n\nApply these changes and return the whole updated page:\n"
                 f"{instructions}")
@@ -87,13 +125,13 @@ async def write_page(llm: LLM, instructions: str, current: str | None = None) ->
     # Only retry once if the model returned truly empty (not reasoning).
     for attempt in range(2):
         reply = await llm.chat(
-            [{"role": "system", "content": WRITER_PROMPT}, {"role": "user", "content": user}],
+            [{"role": "system", "content": prompt}, {"role": "user", "content": user}],
             tools=[], max_tokens=16000,
         )
         content = reply.get("content", "")
         if content and content.strip():
             # Got something — try to clean it (handles both HTML and reasoning-as-content)
-            return clean_html(content)
+            return clean(content)
         # Truly empty (no content at all) — retry once with a more direct prompt
         if attempt < 1:
             user = (f"IMPORTANT: Output ONLY the HTML document, starting with <!DOCTYPE html>. "

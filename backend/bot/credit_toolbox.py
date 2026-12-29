@@ -16,7 +16,7 @@ from pathlib import Path
 
 import httpx
 
-from trappy import casper, token_flow
+from trappy import casper, token_flow, website
 from trappy.brain import LLM, LLMError
 from trappy.tools import Toolbox, TOOLS, _cspr
 
@@ -69,13 +69,30 @@ def _credit_tool(tool: dict) -> dict:
     fn["description"] = fn["description"].replace(
         "It is free but NOT online yet",
         f"It costs ${WEBSITE_PRICE_USD:g} from the user's credits and is NOT online yet",
+    ).replace(
+        "one HTML page with CSS, no JavaScript",
+        "one HTML page with CSS and, when useful, inline JavaScript (games and interactive pages work; "
+        "the script must be self-contained, with no network calls or external files)",
     )
     return {**tool, "function": fn}
 
 
+# Credits mode allows ONE inline <script>; the page gets a CSP that blocks network access and remote code.
+CREDIT_WRITER_PROMPT = website.WRITER_PROMPT.replace(
+    "NO JavaScript at all (no <script>, no inline on* handlers).",
+    "JavaScript is allowed only when the page needs it (a game, a calculator, an interactive widget): "
+    "put it in ONE inline <script> at the end of <body>, fully self-contained and complete. "
+    "NO fetch/XMLHttpRequest/WebSocket, NO external script files, NO eval, NO redirects (location), "
+    "NO window.open, NO cookies. A static page needs no script.",
+).replace(
+    "Do not load fonts, scripts or styles from other websites",
+    "Do not load fonts, scripts or styles from other websites (the browser would block them anyway)",
+)
+
 WRITER_COMPACT_RULE = (
     "\n- Keep the page compact: one efficient stylesheet (well under 250 lines), short sections, no repetition. "
-    "The whole document must stay under about 6000 tokens."
+    "Keep any script short and working (under 250 lines). "
+    "The whole document must stay under about 8000 tokens."
 )
 
 
@@ -133,6 +150,10 @@ class CreditToolbox(Toolbox):
         if name == "list_sessions":
             return await self._list_sessions(args, chat_id, user_id, chat)
         return await super().run(name, args, chat_id=chat_id, user_id=user_id, chat=chat)
+
+    async def _write_page(self, instructions: str, current: str | None) -> str:
+        return await website.write_page(self.llm, instructions, current,
+                                        prompt=CREDIT_WRITER_PROMPT, clean=website.clean_html_js)
 
     async def _write_website(self, args, chat_id, user_id, chat) -> dict:
         """Bill WEBSITE_PRICE_USD up front, refund if the page could not be produced."""
