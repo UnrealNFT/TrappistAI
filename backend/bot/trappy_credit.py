@@ -63,6 +63,8 @@ SYSTEM_PROMPT = SYSTEM_PROMPT.replace(
 )
 
 SYSTEM_PROMPT += (
+    "\n- When the user asks for the HTML, the code or the ZIP of the current website (for example after loading a "
+    "session), call send_website_files: it sends both files for free. Never say you cannot send them."
     "\n- Websites can include JavaScript: for a game, calculator or any interactive page, call write_website "
     "normally and ask for it in 'instructions' (one self-contained inline script, no network calls, no external "
     "files, no redirects). NEVER tell the user you cannot write JavaScript or that it is hard-coded."

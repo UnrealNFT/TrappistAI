@@ -166,3 +166,21 @@ def test_prepare_token_summary_shows_real_balance_and_warns_when_short(tmp_path)
     tb._linked_balance_cspr = unknown
     asyncio.run(tb._prepare_token(args, 1, 2, Chat()))
     assert "Wallet balance" not in asked[1]
+
+
+def test_send_website_files_sends_html_and_zip(tmp_path):
+    import asyncio
+    import zipfile
+    tb = make_toolbox(tmp_path)
+    tb.sites.save(5, Site("<html><body>hi</body></html>", "https://x.ship.place/"))
+    sent = []
+
+    class Chat:
+        async def document(self, path, caption=""):
+            sent.append((Path(path).name, Path(path).read_bytes()))
+
+    result = asyncio.run(tb._send_website_files(5, Chat()))
+    assert result["sent_to_user"] and [n for n, _ in sent] == ["index.html", "website.zip"]
+    import io
+    assert zipfile.ZipFile(io.BytesIO(sent[1][1])).read("website/index.html") == b"<html><body>hi</body></html>"
+    assert "error" in asyncio.run(tb._send_website_files(99, Chat()))

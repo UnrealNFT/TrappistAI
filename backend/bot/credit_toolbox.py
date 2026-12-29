@@ -56,6 +56,15 @@ _SESSION_TOOLS = [
             "parameters": {"type": "object", "properties": {}},
         },
     },
+    {
+        "type": "function",
+        "function": {
+            "name": "send_website_files",
+            "description": "Send the user the HTML file and the ZIP of the current website (the one restored from a loaded "
+                           "session or just written). Free. Use it when the user asks for the html, the code or the zip.",
+            "parameters": {"type": "object", "properties": {}},
+        },
+    },
 ]
 
 # Writing a website costs real LLM output (up to 16k tokens), so unlike x402 mode it is billed in credits.
@@ -149,6 +158,8 @@ class CreditToolbox(Toolbox):
             return await self._load_session(args, chat_id, user_id, chat)
         if name == "list_sessions":
             return await self._list_sessions(args, chat_id, user_id, chat)
+        if name == "send_website_files":
+            return await self._send_website_files(chat_id, chat)
         return await super().run(name, args, chat_id=chat_id, user_id=user_id, chat=chat)
 
     async def _write_page(self, instructions: str, current: str | None) -> str:
@@ -454,6 +465,22 @@ class CreditToolbox(Toolbox):
             return result
         return {"loaded": True, "name": result["name"],
                 "note": f"Session '{result['name']}' loaded. Continue chatting."}
+
+    async def _send_website_files(self, chat_id, chat) -> dict:
+        site = self.sites.load(chat_id)
+        if site is None or not site.html.strip():
+            return {"error": "There is no website in this conversation. Load a session that has one, or write a site."}
+        import tempfile
+        import zipfile
+        html_path = self.sites._dir(chat_id) / "index.html"
+        with tempfile.TemporaryDirectory() as tmp:
+            zip_path = Path(tmp) / "website.zip"
+            with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zf:
+                zf.writestr("website/index.html", site.html)
+            await chat.document(html_path, "Your website (open it in a browser).")
+            await chat.document(zip_path, "📦 ZIP (drag to Netlify Drop to publish).")
+        return {"sent_to_user": True, "bytes": len(site.html.encode()), "url": site.url,
+                "note": "HTML and ZIP were sent to the user."}
 
     async def _list_sessions(self, args, chat_id, user_id, chat) -> dict:
         names = [n for n, _ in self.session_list(chat_id)]
